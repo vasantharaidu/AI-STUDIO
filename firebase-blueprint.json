@@ -1,0 +1,112 @@
+{
+  "entities": {
+    "StudioProject": {
+      "title": "Studio Project",
+      "description": "A user-owned AI Studio workspace containing generated code files and optional GitHub repository link.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Project display name (1..80 chars)." },
+        "description": { "type": "string", "description": "Optional summary (0..400 chars)." },
+        "stack": { "type": "string", "enum": ["ANDROID", "WEB", "API", "PROMPT_LAB"] },
+        "defaultModel": { "type": "string", "description": "Default Gemini model ID for this project." },
+        "githubRepoFullName": { "type": "string", "description": "Optional owner/repo link." },
+        "githubBranch": { "type": "string", "description": "Optional target GitHub branch." },
+        "lastCommitSha": { "type": "string", "description": "Optional last pushed commit SHA." },
+        "fileCount": { "type": "integer", "description": "Number of files in project (0..500)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "description", "stack", "defaultModel", "fileCount", "createdAt", "updatedAt"]
+    },
+    "ProjectFile": {
+      "title": "Project File",
+      "description": "A source code, config, markdown, or JSON file inside a Studio Project.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Denormalized owner UID." },
+        "projectId": { "type": "string", "description": "Parent project document ID." },
+        "path": { "type": "string", "description": "Relative repository file path (1..200 chars)." },
+        "language": { "type": "string", "description": "Syntax language label (1..40 chars)." },
+        "content": { "type": "string", "description": "File text content (0..250000 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "projectId", "path", "language", "content", "createdAt", "updatedAt"]
+    },
+    "PromptSession": {
+      "title": "Prompt Session",
+      "description": "A saved multi-turn Gemini chat or prompt lab session.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "projectId": { "type": "string", "description": "Optional linked project ID." },
+        "title": { "type": "string", "description": "Session title (1..120 chars)." },
+        "modelName": { "type": "string", "description": "Gemini model ID." },
+        "thinkingLevel": { "type": "string", "enum": ["MINIMAL", "LOW", "MEDIUM", "HIGH"] },
+        "systemInstruction": { "type": "string", "description": "System prompt (0..8000 chars)." },
+        "temperature": { "type": "number", "description": "Sampling temperature (0.0..2.0)." },
+        "outputMode": { "type": "string", "enum": ["TEXT", "JSON"] },
+        "messageCount": { "type": "integer", "description": "Message count (0..1000)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "modelName", "thinkingLevel", "systemInstruction", "temperature", "outputMode", "messageCount", "createdAt", "updatedAt"]
+    },
+    "SessionMessage": {
+      "title": "Session Message",
+      "description": "A single user or model message within a Prompt Session.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Denormalized owner UID." },
+        "sessionId": { "type": "string", "description": "Parent session document ID." },
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string", "description": "Message body (0..100000 chars)." },
+        "modelName": { "type": "string", "description": "Optional model ID that generated the reply." },
+        "hasImage": { "type": "boolean", "description": "Whether message included attached image." },
+        "latencyMs": { "type": "integer", "description": "Generation latency in ms." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "sessionId", "role", "text", "hasImage", "latencyMs", "createdAt"]
+    },
+    "PromptTemplate": {
+      "title": "Prompt Template",
+      "description": "A reusable custom prompt blueprint saved by the user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Template name (1..80 chars)." },
+        "category": { "type": "string", "enum": ["CODING", "DESIGN", "DATA", "WRITING", "VISION"] },
+        "promptText": { "type": "string", "description": "Template prompt body (1..16000 chars)." },
+        "systemInstruction": { "type": "string", "description": "System prompt (0..8000 chars)." },
+        "recommendedModel": { "type": "string", "description": "Recommended Gemini model ID." },
+        "outputMode": { "type": "string", "enum": ["TEXT", "JSON"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "category", "promptText", "systemInstruction", "recommendedModel", "outputMode", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/StudioProject" },
+      "description": "Per-user AI Studio projects."
+    },
+    "/users/{userId}/projects/{projectId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/ProjectFile" },
+      "description": "Code and config files inside a user's project."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PromptSession" },
+      "description": "Saved multi-turn Gemini prompt sessions."
+    },
+    "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SessionMessage" },
+      "description": "Messages inside a saved prompt session."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/PromptTemplate" },
+      "description": "User-saved reusable prompt templates."
+    }
+  }
+}

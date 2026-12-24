@@ -1,0 +1,57 @@
+<resources>
+    <string name="app_name">Studio Mobile</string>
+
+    <!-- Navigation -->
+    <string name="nav_build">Build</string>
+    <string name="nav_projects">Projects</string>
+    <string name="nav_prompts">Prompts</string>
+    <string name="nav_github">GitHub</string>
+
+    <!-- Auth -->
+    <string name="auth_headline">AI Studio, built for your pocket.</string>
+    <string name="auth_subhead">Switch Gemini models, build with multimodal prompts &amp; structured JSON, save code projects to the cloud, and push straight to GitHub.</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_privacy_note">Cloud workspace syncs securely to your private account. GitHub tokens stay encrypted on this device.</string>
+
+    <!-- Build / Chat -->
+    <string name="build_empty_title">What are we building?</string>
+    <string name="build_empty_subtitle">Pick a Gemini model above, tune thinking level, attach screenshots, or try a starter prompt.</string>
+    <string name="build_prompt_hint">Ask, generate code, or describe an image…</string>
+    <string name="build_send">Send</string>
+    <string name="build_stop">Stop</string>
+    <string name="build_attach_image">Attach image</string>
+    <string name="build_model_selector">Model selector</string>
+    <string name="build_run_settings">Run settings</string>
+    <string name="build_new_session">New session</string>
+    <string name="build_save_session">Save session</string>
+    <string name="build_copy">Copy</string>
+    <string name="build_save_code">Save file</string>
+    <string name="build_retry">Retry</string>
+
+    <!-- Projects -->
+    <string name="projects_title">Projects</string>
+    <string name="projects_new">New Project</string>
+    <string name="projects_empty_title">No projects yet</string>
+    <string name="projects_empty_subtitle">Create a workspace to organize generated files, saved chat sessions, and GitHub sync links.</string>
+
+    <!-- Prompts -->
+    <string name="prompts_title">Prompts</string>
+    <string name="prompts_new">New Template</string>
+    <string name="prompts_open_in_build">Open in Build</string>
+
+    <!-- GitHub -->
+    <string name="github_title">GitHub</string>
+    <string name="github_connect_title">Connect GitHub</string>
+    <string name="github_connect_desc">Paste a GitHub Personal Access Token (repo scope) to browse repositories, import files, and push commits directly from mobile.</string>
+    <string name="github_token_label">Personal Access Token</string>
+    <string name="github_connect_button">Connect Account</string>
+    <string name="github_disconnect">Disconnect</string>
+    <string name="github_push_tab">Push</string>
+    <string name="github_repos_tab">Repos</string>
+    <string name="github_new_repo">New Repo</string>
+    <string name="github_push_commit">Commit &amp; Push</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Account &amp; Studio</string>
+    <string name="settings_sign_out">Sign out</string>
+</resources>

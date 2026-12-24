@@ -1,0 +1,348 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.GeminiModelSpec
+import com.example.data.model.OutputMode
+import com.example.data.model.PromptTemplate
+import com.example.data.model.TemplateCategory
+import com.example.data.model.UiDataState
+import com.example.data.repository.StarterCatalog
+import com.example.ui.components.AvatarActionButton
+
+@Composable
+fun PromptsScreen(
+    templatesState: UiDataState<List<PromptTemplate>>,
+    userPhotoUrl: String?,
+    userDisplayName: String?,
+    onOpenTemplateInBuild: (PromptTemplate) -> Unit,
+    onSaveTemplate: (
+        id: String?,
+        title: String,
+        category: TemplateCategory,
+        promptText: String,
+        systemInstruction: String,
+        modelId: String,
+        outputMode: OutputMode,
+    ) -> Unit,
+    onDeleteTemplate: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var selectedCategory by remember { mutableStateOf<TemplateCategory?>(null) }
+    var editingTemplate by remember { mutableStateOf<PromptTemplate?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+
+    val customTemplates = (templatesState as? UiDataState.Success)?.data.orEmpty()
+    val allTemplates = remember(customTemplates, selectedCategory) {
+        val combined = customTemplates + StarterCatalog.builtInTemplates
+        if (selectedCategory == null) combined else combined.filter { it.categoryEnum() == selectedCategory }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.prompts_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = "${customTemplates.size} saved · ${StarterCatalog.builtInTemplates.size} blueprints",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                AvatarActionButton(
+                    photoUrl = userPhotoUrl,
+                    displayName = userDisplayName,
+                    onClick = onOpenSettings,
+                )
+            }
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = { Text("All") },
+                    )
+                }
+                items(TemplateCategory.entries) { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                        label = { Text(cat.label) },
+                    )
+                }
+            }
+
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(allTemplates, key = { it.id }) { template ->
+                    val isBuiltIn = template.id.startsWith("builtin_")
+                    TemplateCard(
+                        template = template,
+                        isBuiltIn = isBuiltIn,
+                        onUse = { onOpenTemplateInBuild(template) },
+                        onEdit = {
+                            editingTemplate = template
+                            showEditor = true
+                        },
+                        onDelete = { onDeleteTemplate(template.id) },
+                    )
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = {
+                editingTemplate = null
+                showEditor = true
+            },
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(18.dp)
+                .testTag("create_template_fab"),
+        ) {
+            Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.prompts_new))
+        }
+    }
+
+    if (showEditor) {
+        TemplateEditorDialog(
+            initial = editingTemplate,
+            onSave = { title, cat, prompt, sys, modelId, mode ->
+                val editId = editingTemplate?.id?.takeUnless { it.startsWith("builtin_") }
+                onSaveTemplate(editId, title, cat, prompt, sys, modelId, mode)
+                showEditor = false
+                editingTemplate = null
+            },
+            onDismiss = {
+                showEditor = false
+                editingTemplate = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun TemplateCard(
+    template: PromptTemplate,
+    isBuiltIn: Boolean,
+    onUse: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isBuiltIn) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    },
+                ) {
+                    Text(
+                        text = if (isBuiltIn) "BLUEPRINT · ${template.categoryEnum().label.uppercase()}"
+                        else "SAVED · ${template.categoryEnum().label.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isBuiltIn) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (!isBuiltIn) {
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Edit template", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Outlined.Delete, contentDescription = "Delete template", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = template.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = template.promptText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = GeminiModelSpec.byId(template.recommendedModel).shortBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onUse) {
+                    Text(stringResource(R.string.prompts_open_in_build))
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TemplateEditorDialog(
+    initial: PromptTemplate?,
+    onSave: (String, TemplateCategory, String, String, String, OutputMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
+    var category by remember { mutableStateOf(initial?.categoryEnum() ?: TemplateCategory.CODING) }
+    var promptText by remember { mutableStateOf(initial?.promptText.orEmpty()) }
+    var sysInstruction by remember { mutableStateOf(initial?.systemInstruction.orEmpty()) }
+    var modelId by remember { mutableStateOf(initial?.recommendedModel ?: GeminiModelSpec.DEFAULT.modelId) }
+    var outputMode by remember { mutableStateOf(initial?.outputModeEnum() ?: OutputMode.TEXT) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "New Prompt Template" else "Edit Template") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TemplateCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.label) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = promptText,
+                    onValueChange = { promptText = it },
+                    label = { Text("Prompt text") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = sysInstruction,
+                    onValueChange = { sysInstruction = it },
+                    label = { Text("System instruction (optional)") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GeminiModelSpec.AVAILABLE_MODELS.forEach { spec ->
+                        FilterChip(
+                            selected = modelId == spec.modelId,
+                            onClick = { modelId = spec.modelId },
+                            label = { Text(spec.shortBadge) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title, category, promptText, sysInstruction, modelId, outputMode) },
+                enabled = title.isNotBlank() && promptText.isNotBlank(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

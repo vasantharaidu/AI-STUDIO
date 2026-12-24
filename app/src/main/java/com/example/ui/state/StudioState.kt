@@ -1,0 +1,85 @@
+package com.example.ui.state
+
+import android.graphics.Bitmap
+import android.net.Uri
+import com.example.data.model.GeminiModelSpec
+import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubContentItem
+import com.example.data.model.GitHubRepo
+import com.example.data.model.GitHubUser
+import com.example.data.model.JsonSchemaField
+import com.example.data.model.OutputMode
+import com.example.data.model.PushResult
+import com.example.data.model.SchemaFieldType
+import com.example.data.model.ThinkingOption
+
+enum class StudioTab(val route: String, val label: String) {
+    BUILD("build", "Build"),
+    PROJECTS("projects", "Projects"),
+    PROMPTS("prompts", "Prompts"),
+    GITHUB("github", "GitHub"),
+}
+
+data class AttachedImage(
+    val id: String,
+    val uri: Uri,
+    val bitmap: Bitmap,
+)
+
+data class ChatBubbleItem(
+    val id: String,
+    val role: String, // "user" or "model"
+    val text: String,
+    val modelId: String? = null,
+    val latencyMs: Long = 0L,
+    val isStreaming: Boolean = false,
+    val hasImage: Boolean = false,
+    val isError: Boolean = false,
+    val imageThumbnails: List<Bitmap> = emptyList(),
+)
+
+data class BuildUiState(
+    val activeSessionId: String? = null,
+    val activeProjectId: String? = null,
+    val sessionTitle: String = "New Session",
+    val selectedModel: GeminiModelSpec = GeminiModelSpec.DEFAULT,
+    val thinkingOption: ThinkingOption = GeminiModelSpec.DEFAULT.defaultThinkingLevel,
+    val systemInstruction: String = "",
+    val temperature: Float = 0.7f,
+    val topP: Float = 0.95f,
+    val maxOutputTokens: Int = 4096,
+    val outputMode: OutputMode = OutputMode.TEXT,
+    val schemaFields: List<JsonSchemaField> = listOf(
+        JsonSchemaField(id = "f1", name = "summary", type = SchemaFieldType.STRING, description = "Concise summary"),
+        JsonSchemaField(id = "f2", name = "items", type = SchemaFieldType.STRING_LIST, description = "Key bullet points"),
+    ),
+    val messages: List<ChatBubbleItem> = emptyList(),
+    val promptDraft: String = "",
+    val attachedImages: List<AttachedImage> = emptyList(),
+    val isGenerating: Boolean = false,
+    val fallbackBanner: String? = null,
+    val statusSnackbar: String? = null,
+)
+
+data class GitHubUiState(
+    val isCheckingConnection: Boolean = false,
+    val isConnected: Boolean = false,
+    val user: GitHubUser? = null,
+    val isLoadingRepos: Boolean = false,
+    val repos: List<GitHubRepo> = emptyList(),
+    val repoQuery: String = "",
+    val selectedRepo: GitHubRepo? = null,
+    val branches: List<GitHubBranch> = emptyList(),
+    val selectedBranch: String = "main",
+    val isLoadingBranches: Boolean = false,
+    val currentPath: String = "",
+    val contents: List<GitHubContentItem> = emptyList(),
+    val isLoadingContents: Boolean = false,
+    val previewFilePath: String? = null,
+    val previewFileContent: String? = null,
+    val isPushing: Boolean = false,
+    val lastPushResult: PushResult? = null,
+    val isCreatingRepo: Boolean = false,
+    val errorMessage: String? = null,
+    val infoMessage: String? = null,
+)

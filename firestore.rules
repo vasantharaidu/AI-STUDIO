@@ -1,0 +1,201 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Validation Helpers ---
+    function isValidProject(data, userId) {
+      return data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.description is string && data.description.size() <= 400 &&
+        data.stack in ['ANDROID', 'WEB', 'API', 'PROMPT_LAB'] &&
+        data.defaultModel is string && data.defaultModel.size() >= 1 && data.defaultModel.size() <= 60 &&
+        data.fileCount is int && data.fileCount >= 0 && data.fileCount <= 500 &&
+        (!('githubRepoFullName' in data) || data.githubRepoFullName == null || (data.githubRepoFullName is string && data.githubRepoFullName.size() <= 140)) &&
+        (!('githubBranch' in data) || data.githubBranch == null || (data.githubBranch is string && data.githubBranch.size() <= 100)) &&
+        (!('lastCommitSha' in data) || data.lastCommitSha == null || (data.lastCommitSha is string && data.lastCommitSha.size() <= 64)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProjectFile(data, userId, projectId) {
+      return data.userId == userId &&
+        data.projectId == projectId &&
+        data.path is string && data.path.size() >= 1 && data.path.size() <= 200 &&
+        data.language is string && data.language.size() >= 1 && data.language.size() <= 40 &&
+        data.content is string && data.content.size() <= 250000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSession(data, userId) {
+      return data.userId == userId &&
+        (!('projectId' in data) || data.projectId == null || (data.projectId is string && data.projectId.size() <= 128)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 60 &&
+        data.thinkingLevel in ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'] &&
+        data.systemInstruction is string && data.systemInstruction.size() <= 8000 &&
+        data.temperature is number && data.temperature >= 0.0 && data.temperature <= 2.0 &&
+        data.outputMode in ['TEXT', 'JSON'] &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 1000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSessionMessage(data, userId, sessionId) {
+      return data.userId == userId &&
+        data.sessionId == sessionId &&
+        data.role in ['user', 'model'] &&
+        data.text is string && data.text.size() <= 100000 &&
+        (!('modelName' in data) || data.modelName == null || (data.modelName is string && data.modelName.size() <= 60)) &&
+        data.hasImage is bool &&
+        data.latencyMs is int && data.latencyMs >= 0 && data.latencyMs <= 300000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidTemplate(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.category in ['CODING', 'DESIGN', 'DATA', 'WRITING', 'VISION'] &&
+        data.promptText is string && data.promptText.size() >= 1 && data.promptText.size() <= 16000 &&
+        data.systemInstruction is string && data.systemInstruction.size() <= 8000 &&
+        data.recommendedModel is string && data.recommendedModel.size() >= 1 && data.recommendedModel.size() <= 60 &&
+        data.outputMode in ['TEXT', 'JSON'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- User Scoped Collections ---
+    match /users/{userId}/projects/{projectId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(projectId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(projectId) &&
+        incoming().keys().hasAll(['userId', 'name', 'description', 'stack', 'defaultModel', 'fileCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'description', 'stack', 'defaultModel', 'githubRepoFullName', 'githubBranch', 'lastCommitSha', 'fileCount', 'createdAt', 'updatedAt']) &&
+        isValidProject(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(projectId) &&
+        isValidProject(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'stack', 'defaultModel', 'fileCount', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['githubRepoFullName', 'githubBranch', 'lastCommitSha', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['fileCount', 'updatedAt'])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(projectId);
+
+      match /files/{fileId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(projectId) && isValidId(fileId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(projectId) &&
+          isValidId(fileId) &&
+          incoming().keys().hasAll(['userId', 'projectId', 'path', 'language', 'content', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'projectId', 'path', 'language', 'content', 'createdAt', 'updatedAt']) &&
+          isValidProjectFile(incoming(), userId, projectId) &&
+          exists(/databases/$(database)/documents/users/$(userId)/projects/$(projectId));
+
+        allow update: if isOwner(userId) &&
+          isValidId(projectId) &&
+          isValidId(fileId) &&
+          isValidProjectFile(incoming(), userId, projectId) &&
+          incoming().userId == existing().userId &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['path', 'language', 'content', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(projectId) && isValidId(fileId);
+      }
+    }
+
+    match /users/{userId}/sessions/{sessionId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(sessionId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(sessionId) &&
+        incoming().keys().hasAll(['userId', 'title', 'modelName', 'thinkingLevel', 'systemInstruction', 'temperature', 'outputMode', 'messageCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'projectId', 'title', 'modelName', 'thinkingLevel', 'systemInstruction', 'temperature', 'outputMode', 'messageCount', 'createdAt', 'updatedAt']) &&
+        isValidSession(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(sessionId) &&
+        isValidSession(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'title', 'modelName', 'thinkingLevel', 'systemInstruction', 'temperature', 'outputMode', 'messageCount', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(sessionId);
+
+      match /messages/{messageId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(sessionId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['userId', 'sessionId', 'role', 'text', 'hasImage', 'latencyMs', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'sessionId', 'role', 'text', 'modelName', 'hasImage', 'latencyMs', 'createdAt']) &&
+          isValidSessionMessage(incoming(), userId, sessionId) &&
+          exists(/databases/$(database)/documents/users/$(userId)/sessions/$(sessionId));
+
+        allow delete: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+      }
+    }
+
+    match /users/{userId}/templates/{templateId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(templateId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(templateId) &&
+        incoming().keys().hasAll(['userId', 'title', 'category', 'promptText', 'systemInstruction', 'recommendedModel', 'outputMode', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'category', 'promptText', 'systemInstruction', 'recommendedModel', 'outputMode', 'createdAt', 'updatedAt']) &&
+        isValidTemplate(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(templateId) &&
+        isValidTemplate(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'promptText', 'systemInstruction', 'recommendedModel', 'outputMode', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(templateId);
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Studio Mobile",
+  "description": "Mobile AI Studio workspace with Gemini model selection, multimodal prompt lab, structured JSON builder, project files, and GitHub connect & push.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

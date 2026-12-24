@@ -1,0 +1,662 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.PreferencesStore
+import com.example.data.model.GeminiModelSpec
+import com.example.data.model.JsonSchemaField
+import com.example.data.model.OutputMode
+import com.example.data.model.ProjectFile
+import com.example.data.model.ProjectStack
+import com.example.data.model.PromptSession
+import com.example.data.model.PromptTemplate
+import com.example.data.model.SchemaFieldType
+import com.example.data.model.SessionMessage
+import com.example.data.model.StudioProject
+import com.example.data.model.TemplateCategory
+import com.example.data.model.ThinkingOption
+import com.example.data.model.UiDataState
+import com.example.data.remote.ChatTurnInput
+import com.example.data.remote.GeminiRepository
+import com.example.data.remote.GenerationParams
+import com.example.data.remote.StreamChunkEvent
+import com.example.data.repository.StudioRepository
+import com.example.ui.state.AttachedImage
+import com.example.ui.state.BuildUiState
+import com.example.ui.state.ChatBubbleItem
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+private const val TAG = "StudioViewModel"
+
+class StudioViewModel(
+    private val repository: StudioRepository,
+    private val geminiRepository: GeminiRepository,
+    private val preferencesStore: PreferencesStore,
+) : ViewModel() {
+
+    private val _buildState = MutableStateFlow(BuildUiState())
+    val buildState: StateFlow<BuildUiState> = _buildState.asStateFlow()
+
+    private val _selectedProjectId = MutableStateFlow<String?>(null)
+    val selectedProjectId: StateFlow<String?> = _selectedProjectId.asStateFlow()
+
+    private val _projectFilesState = MutableStateFlow<UiDataState<List<ProjectFile>>>(UiDataState.Success(emptyList()))
+    val projectFilesState: StateFlow<UiDataState<List<ProjectFile>>> = _projectFilesState.asStateFlow()
+
+    private var activeGenerationJob: Job? = null
+    private var activeFilesJob: Job? = null
+
+    val projectsState: StateFlow<UiDataState<List<StudioProject>>> = repository.observeProjects()
+        .map<List<StudioProject>, UiDataState<List<StudioProject>>> { UiDataState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(UiDataState.Error(firestoreError?.message ?: error.message ?: "Failed to load projects"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiDataState.Loading,
+        )
+
+    val sessionsState: StateFlow<UiDataState<List<PromptSession>>> = repository.observeSessions()
+        .map<List<PromptSession>, UiDataState<List<PromptSession>>> { UiDataState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(UiDataState.Error(firestoreError?.message ?: error.message ?: "Failed to load sessions"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiDataState.Loading,
+        )
+
+    val templatesState: StateFlow<UiDataState<List<PromptTemplate>>> = repository.observeTemplates()
+        .map<List<PromptTemplate>, UiDataState<List<PromptTemplate>>> { UiDataState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(UiDataState.Error(firestoreError?.message ?: error.message ?: "Failed to load templates"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiDataState.Loading,
+        )
+
+    init {
+        viewModelScope.launch {
+            val savedModelId = preferencesStore.defaultModelId.first()
+            val spec = GeminiModelSpec.byId(savedModelId)
+            _buildState.update {
+                it.copy(
+                    selectedModel = spec,
+                    thinkingOption = spec.defaultThinkingLevel,
+                )
+            }
+        }
+    }
+
+    // --- BUILD / MODEL CONTROLS ---
+    fun selectModel(spec: GeminiModelSpec) {
+        _buildState.update { current ->
+            val compatibleThinking = if (current.thinkingOption in spec.supportedThinkingLevels) {
+                current.thinkingOption
+            } else {
+                spec.defaultThinkingLevel
+            }
+            current.copy(
+                selectedModel = spec,
+                thinkingOption = compatibleThinking,
+                fallbackBanner = null,
+            )
+        }
+        viewModelScope.launch { preferencesStore.setDefaultModelId(spec.modelId) }
+    }
+
+    fun selectThinkingOption(option: ThinkingOption) {
+        _buildState.update { current ->
+            if (option in current.selectedModel.supportedThinkingLevels) {
+                current.copy(thinkingOption = option)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun updateSystemInstruction(text: String) {
+        _buildState.update { it.copy(systemInstruction = text.take(8000)) }
+    }
+
+    fun updateTemperature(value: Float) {
+        _buildState.update { it.copy(temperature = value.coerceIn(0f, 2f)) }
+    }
+
+    fun updateTopP(value: Float) {
+        _buildState.update { it.copy(topP = value.coerceIn(0.1f, 1f)) }
+    }
+
+    fun updateMaxOutputTokens(value: Int) {
+        _buildState.update { it.copy(maxOutputTokens = value.coerceIn(256, 8192)) }
+    }
+
+    fun updateOutputMode(mode: OutputMode) {
+        _buildState.update { it.copy(outputMode = mode) }
+    }
+
+    fun addSchemaField(name: String, type: SchemaFieldType, description: String, required: Boolean) {
+        val cleanName = name.trim().replace(Regex("[^a-zA-Z0-9_]"), "")
+        if (cleanName.isEmpty()) return
+        _buildState.update { current ->
+            val next = current.schemaFields + JsonSchemaField(
+                id = UUID.randomUUID().toString(),
+                name = cleanName,
+                type = type,
+                description = description.trim(),
+                required = required,
+            )
+            current.copy(schemaFields = next)
+        }
+    }
+
+    fun removeSchemaField(fieldId: String) {
+        _buildState.update { current ->
+            current.copy(schemaFields = current.schemaFields.filterNot { it.id == fieldId })
+        }
+    }
+
+    fun updatePromptDraft(text: String) {
+        _buildState.update { it.copy(promptDraft = text) }
+    }
+
+    fun clearSnackbar() {
+        _buildState.update { it.copy(statusSnackbar = null) }
+    }
+
+    fun showMessage(msg: String) {
+        _buildState.update { it.copy(statusSnackbar = msg) }
+    }
+
+    fun attachImageUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            if (_buildState.value.attachedImages.size >= 4) {
+                showMessage("Maximum 4 images per prompt.")
+                return@launch
+            }
+            val bitmap = geminiRepository.loadScaledBitmap(context, uri)
+            if (bitmap == null) {
+                showMessage("Could not load selected image.")
+                return@launch
+            }
+            _buildState.update { current ->
+                current.copy(
+                    attachedImages = current.attachedImages + AttachedImage(
+                        id = UUID.randomUUID().toString(),
+                        uri = uri,
+                        bitmap = bitmap,
+                    )
+                )
+            }
+        }
+    }
+
+    fun removeAttachedImage(id: String) {
+        _buildState.update { current ->
+            current.copy(attachedImages = current.attachedImages.filterNot { it.id == id })
+        }
+    }
+
+    fun startNewSession(projectId: String? = null) {
+        activeGenerationJob?.cancel()
+        _buildState.update { current ->
+            current.copy(
+                activeSessionId = null,
+                activeProjectId = projectId,
+                sessionTitle = "New Session",
+                messages = emptyList(),
+                promptDraft = "",
+                attachedImages = emptyList(),
+                isGenerating = false,
+                fallbackBanner = null,
+            )
+        }
+    }
+
+    fun sendPrompt(overridePrompt: String? = null) {
+        val state = _buildState.value
+        if (state.isGenerating) return
+
+        val promptText = (overridePrompt ?: state.promptDraft).trim()
+        val images = state.attachedImages
+        if (promptText.isEmpty() && images.isEmpty()) return
+
+        val historyTurns = state.messages
+            .filter { !it.isError && it.text.isNotBlank() }
+            .map { ChatTurnInput(role = if (it.role == "model") "model" else "user", text = it.text) }
+
+        val userBubble = ChatBubbleItem(
+            id = UUID.randomUUID().toString(),
+            role = "user",
+            text = promptText.ifEmpty { "Analyze attached image(s)" },
+            hasImage = images.isNotEmpty(),
+            imageThumbnails = images.map { it.bitmap },
+        )
+        val modelBubbleId = UUID.randomUUID().toString()
+        val placeholderBubble = ChatBubbleItem(
+            id = modelBubbleId,
+            role = "model",
+            text = "",
+            modelId = state.selectedModel.modelId,
+            isStreaming = true,
+        )
+
+        val derivedTitle = if (state.messages.isEmpty()) {
+            promptText.ifBlank { "Vision Prompt" }.replace('\n', ' ').take(48)
+        } else {
+            state.sessionTitle
+        }
+
+        _buildState.update { current ->
+            current.copy(
+                sessionTitle = derivedTitle,
+                messages = current.messages + userBubble + placeholderBubble,
+                promptDraft = if (overridePrompt == null) "" else current.promptDraft,
+                attachedImages = emptyList(),
+                isGenerating = true,
+                fallbackBanner = null,
+            )
+        }
+
+        val params = GenerationParams(
+            modelSpec = state.selectedModel,
+            thinkingOption = state.thinkingOption,
+            systemInstruction = state.systemInstruction,
+            temperature = state.temperature,
+            topP = state.topP,
+            maxOutputTokens = state.maxOutputTokens,
+            outputMode = state.outputMode,
+            schemaFields = state.schemaFields,
+        )
+
+        activeGenerationJob = viewModelScope.launch {
+            val accumulator = StringBuilder()
+            try {
+                geminiRepository.streamReply(
+                    history = historyTurns,
+                    promptText = promptText,
+                    attachedBitmaps = images.map { it.bitmap },
+                    params = params,
+                ).collect { event ->
+                    when (event) {
+                        is StreamChunkEvent.FallbackNotice -> {
+                            _buildState.update { cur ->
+                                cur.copy(
+                                    fallbackBanner = "Switched to ${GeminiModelSpec.byId(event.toModelId).shortBadge} due to transient demand.",
+                                    messages = cur.messages.map { msg ->
+                                        if (msg.id == modelBubbleId) msg.copy(modelId = event.toModelId) else msg
+                                    },
+                                )
+                            }
+                        }
+                        is StreamChunkEvent.Delta -> {
+                            accumulator.append(event.text)
+                            val snapshotText = accumulator.toString()
+                            _buildState.update { cur ->
+                                cur.copy(
+                                    messages = cur.messages.map { msg ->
+                                        if (msg.id == modelBubbleId) {
+                                            msg.copy(text = snapshotText, modelId = event.activeModelId, isStreaming = true)
+                                        } else {
+                                            msg
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        is StreamChunkEvent.Done -> {
+                            val finalBody = event.fullText.ifBlank { "Model returned an empty response." }
+                            val emptyErr = event.fullText.isBlank()
+                            _buildState.update { cur ->
+                                cur.copy(
+                                    isGenerating = false,
+                                    messages = cur.messages.map { msg ->
+                                        if (msg.id == modelBubbleId) {
+                                            msg.copy(
+                                                text = finalBody,
+                                                modelId = event.modelIdUsed,
+                                                latencyMs = event.latencyMs,
+                                                isStreaming = false,
+                                                isError = emptyErr,
+                                            )
+                                        } else {
+                                            msg
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Generation timed out", e)
+                markBubbleError(modelBubbleId, "Generation timed out. Try Flash-Lite or shorten your prompt.")
+            } catch (e: CancellationException) {
+                _buildState.update { cur ->
+                    cur.copy(
+                        isGenerating = false,
+                        messages = cur.messages.map { msg ->
+                            if (msg.id == modelBubbleId) {
+                                msg.copy(
+                                    text = accumulator.toString().ifBlank { "Stopped." },
+                                    isStreaming = false,
+                                )
+                            } else {
+                                msg
+                            }
+                        },
+                    )
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini generation error", e)
+                markBubbleError(modelBubbleId, e.localizedMessage ?: "Generation failed. Check connection and try again.")
+            }
+        }
+    }
+
+    private fun markBubbleError(bubbleId: String, message: String) {
+        _buildState.update { cur ->
+            cur.copy(
+                isGenerating = false,
+                messages = cur.messages.map { msg ->
+                    if (msg.id == bubbleId) {
+                        msg.copy(text = message, isStreaming = false, isError = true)
+                    } else {
+                        msg
+                    }
+                },
+            )
+        }
+    }
+
+    fun stopGeneration() {
+        activeGenerationJob?.cancel()
+        activeGenerationJob = null
+    }
+
+    fun retryLastPrompt() {
+        val msgs = _buildState.value.messages
+        val lastUser = msgs.lastOrNull { it.role == "user" } ?: return
+        _buildState.update { cur ->
+            val trimmed = if (cur.messages.lastOrNull()?.role == "model") {
+                cur.messages.dropLast(1)
+            } else {
+                cur.messages
+            }
+            val withoutLastUser = if (trimmed.lastOrNull()?.id == lastUser.id) trimmed.dropLast(1) else trimmed
+            cur.copy(messages = withoutLastUser)
+        }
+        sendPrompt(overridePrompt = lastUser.text)
+    }
+
+    fun applyTemplateToBuild(template: PromptTemplate) {
+        val spec = GeminiModelSpec.byId(template.recommendedModel)
+        _buildState.update { cur ->
+            cur.copy(
+                selectedModel = spec,
+                thinkingOption = spec.defaultThinkingLevel,
+                systemInstruction = template.systemInstruction,
+                outputMode = template.outputModeEnum(),
+                promptDraft = template.promptText,
+                statusSnackbar = "Loaded \"${template.title}\"",
+            )
+        }
+    }
+
+    fun loadFileIntoBuildPrompt(fileName: String, content: String) {
+        val prompt = "Analyze and improve this file (`$fileName`):\n\n```\n${content.take(12_000)}\n```"
+        _buildState.update { cur ->
+            cur.copy(promptDraft = prompt, statusSnackbar = "Loaded $fileName into prompt")
+        }
+    }
+
+    // --- CLOUD SESSIONS ---
+    fun saveCurrentSession(titleOverride: String? = null, projectIdOverride: String? = null) {
+        val state = _buildState.value
+        if (state.messages.isEmpty()) {
+            showMessage("Send a message before saving the session.")
+            return
+        }
+        val title = titleOverride?.trim().takeIf { !it.isNullOrBlank() } ?: state.sessionTitle
+        val projectId = projectIdOverride ?: state.activeProjectId
+        val msgs = state.messages.filter { !it.isError && it.text.isNotBlank() }.map {
+            SessionMessage(
+                role = it.role,
+                text = it.text,
+                modelName = it.modelId,
+                hasImage = it.hasImage,
+                latencyMs = it.latencyMs,
+            )
+        }
+        viewModelScope.launch {
+            repository.saveSessionWithMessages(
+                sessionId = state.activeSessionId,
+                projectId = projectId,
+                title = title,
+                modelName = state.selectedModel.modelId,
+                thinkingOption = state.thinkingOption,
+                systemInstruction = state.systemInstruction,
+                temperature = state.temperature.toDouble(),
+                outputMode = state.outputMode,
+                messages = msgs,
+            ).onSuccess { savedId ->
+                _buildState.update {
+                    it.copy(
+                        activeSessionId = savedId,
+                        activeProjectId = projectId,
+                        sessionTitle = title,
+                        statusSnackbar = "Session saved to cloud",
+                    )
+                }
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to save session")
+            }
+        }
+    }
+
+    fun openSession(session: PromptSession) {
+        viewModelScope.launch {
+            repository.loadSessionMessages(session.id)
+                .onSuccess { msgs ->
+                    val spec = GeminiModelSpec.byId(session.modelName)
+                    _buildState.update {
+                        it.copy(
+                            activeSessionId = session.id,
+                            activeProjectId = session.projectId,
+                            sessionTitle = session.title,
+                            selectedModel = spec,
+                            thinkingOption = session.thinkingOption(),
+                            systemInstruction = session.systemInstruction,
+                            temperature = session.temperature.toFloat().coerceIn(0f, 2f),
+                            outputMode = session.outputModeEnum(),
+                            messages = msgs.map { m ->
+                                ChatBubbleItem(
+                                    id = m.id.ifBlank { UUID.randomUUID().toString() },
+                                    role = m.role,
+                                    text = m.text,
+                                    modelId = m.modelName,
+                                    latencyMs = m.latencyMs,
+                                    hasImage = m.hasImage,
+                                )
+                            },
+                            isGenerating = false,
+                            fallbackBanner = null,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Failed to open session")
+                }
+        }
+    }
+
+    fun deleteSession(sessionId: String) {
+        viewModelScope.launch {
+            repository.deleteSession(sessionId)
+                .onSuccess {
+                    if (_buildState.value.activeSessionId == sessionId) {
+                        startNewSession()
+                    }
+                    showMessage("Session deleted")
+                }
+                .onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Failed to delete session")
+                }
+        }
+    }
+
+    // --- PROJECTS & FILES ---
+    fun selectProject(projectId: String?) {
+        _selectedProjectId.value = projectId
+        activeFilesJob?.cancel()
+        if (projectId.isNullOrBlank()) {
+            _projectFilesState.value = UiDataState.Success(emptyList())
+            return
+        }
+        _projectFilesState.value = UiDataState.Loading
+        activeFilesJob = viewModelScope.launch {
+            repository.observeProjectFiles(projectId)
+                .map<List<ProjectFile>, UiDataState<List<ProjectFile>>> { UiDataState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(UiDataState.Error(firestoreError?.message ?: error.message ?: "Failed to load files"))
+                }
+                .collect { state ->
+                    _projectFilesState.value = state
+                }
+        }
+    }
+
+    fun createProject(name: String, description: String, stack: ProjectStack, onCreated: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.createProject(
+                name = name,
+                description = description,
+                stack = stack,
+                defaultModelId = _buildState.value.selectedModel.modelId,
+            ).onSuccess { id ->
+                showMessage("Created project \"$name\"")
+                onCreated(id)
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to create project")
+            }
+        }
+    }
+
+    fun deleteProject(projectId: String) {
+        viewModelScope.launch {
+            repository.deleteProject(projectId)
+                .onSuccess {
+                    if (_selectedProjectId.value == projectId) selectProject(null)
+                    showMessage("Project deleted")
+                }
+                .onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Failed to delete project")
+                }
+        }
+    }
+
+    fun saveFile(
+        projectId: String,
+        existingFileId: String? = null,
+        path: String,
+        language: String,
+        content: String,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            repository.saveProjectFile(
+                projectId = projectId,
+                existingFileId = existingFileId,
+                path = path,
+                language = language,
+                content = content,
+            ).onSuccess {
+                showMessage("Saved $path")
+                onDone()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to save file")
+            }
+        }
+    }
+
+    fun deleteFile(projectId: String, fileId: String) {
+        viewModelScope.launch {
+            repository.deleteProjectFile(projectId, fileId)
+                .onSuccess { showMessage("File deleted") }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "Failed to delete file") }
+        }
+    }
+
+    // --- TEMPLATES ---
+    fun saveTemplate(
+        existingId: String? = null,
+        title: String,
+        category: TemplateCategory,
+        promptText: String,
+        systemInstruction: String,
+        recommendedModel: String,
+        outputMode: OutputMode,
+    ) {
+        viewModelScope.launch {
+            repository.saveTemplate(
+                existingId = existingId,
+                title = title,
+                category = category,
+                promptText = promptText,
+                systemInstruction = systemInstruction,
+                recommendedModel = recommendedModel,
+                outputMode = outputMode,
+            ).onSuccess {
+                showMessage("Template saved")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to save template")
+            }
+        }
+    }
+
+    fun deleteTemplate(templateId: String) {
+        viewModelScope.launch {
+            repository.deleteTemplate(templateId)
+                .onSuccess { showMessage("Template deleted") }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "Failed to delete template") }
+        }
+    }
+}
