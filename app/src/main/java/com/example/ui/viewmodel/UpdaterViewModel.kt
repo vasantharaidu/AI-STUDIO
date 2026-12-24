@@ -299,6 +299,9 @@ jobs:
           elif [ -n "${'$'}DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "${'$'}DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
             echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+          elif [ -f "debug.keystore.base64" ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64."
           else
             echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set; generating a temporary debug.keystore."
             keytool -genkeypair -noprompt \
