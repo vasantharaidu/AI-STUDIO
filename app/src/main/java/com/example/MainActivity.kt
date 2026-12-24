@@ -17,10 +17,14 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -56,9 +60,12 @@ import com.example.core.SecureTokenStore
 import com.example.core.attemptAutoSignIn
 import com.example.core.configureAppCheck
 import com.example.core.signOutUser
+import com.example.data.model.ProjectFile
 import com.example.data.model.UiDataState
+import com.example.data.model.UpdaterStatus
 import com.example.data.remote.GeminiRepository
 import com.example.data.remote.GitHubRepository
+import com.example.data.remote.UpdaterRepository
 import com.example.data.repository.StudioRepository
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BuildScreen
@@ -66,11 +73,13 @@ import com.example.ui.screens.GitHubScreen
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.PromptsScreen
 import com.example.ui.screens.SettingsSheet
+import com.example.ui.screens.UpdaterScreen
 import com.example.ui.state.StudioTab
 import com.example.ui.theme.StudioMobileTheme
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.GitHubViewModel
 import com.example.ui.viewmodel.StudioViewModel
+import com.example.ui.viewmodel.UpdaterViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -193,6 +202,21 @@ private fun StudioShell(
         },
     )
 
+    val updaterViewModel: UpdaterViewModel = viewModel(
+        key = "updater_${user.uid}",
+        factory = viewModelFactory {
+            initializer {
+                UpdaterViewModel(
+                    userId = user.uid,
+                    tokenStore = SecureTokenStore(appContext),
+                    preferencesStore = prefsStore,
+                    updaterRepository = UpdaterRepository(),
+                    gitHubRepository = GitHubRepository(),
+                )
+            }
+        },
+    )
+
     val buildState by studioViewModel.buildState.collectAsStateWithLifecycle()
     val projectsState by studioViewModel.projectsState.collectAsStateWithLifecycle()
     val selectedProjectId by studioViewModel.selectedProjectId.collectAsStateWithLifecycle()
@@ -200,9 +224,12 @@ private fun StudioShell(
     val sessionsState by studioViewModel.sessionsState.collectAsStateWithLifecycle()
     val templatesState by studioViewModel.templatesState.collectAsStateWithLifecycle()
     val gitHubState by gitHubViewModel.uiState.collectAsStateWithLifecycle()
+    val updaterState by updaterViewModel.uiState.collectAsStateWithLifecycle()
 
     val projects = (projectsState as? UiDataState.Success)?.data.orEmpty()
     val sessions = (sessionsState as? UiDataState.Success)?.data.orEmpty()
+    val hasUpdateBadge = updaterState.status is UpdaterStatus.UpdateAvailable ||
+        updaterState.status is UpdaterStatus.ReadyToInstall
 
     var activeTab by remember { mutableStateOf(StudioTab.BUILD) }
     var gitHubInitialSubTab by remember { mutableIntStateOf(0) }
@@ -234,12 +261,21 @@ private fun StudioShell(
                                     activeTab = tab
                                 },
                                 icon = {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.label,
-                                    )
+                                    if (tab == StudioTab.UPDATES && hasUpdateBadge) {
+                                        BadgedBox(badge = { Badge() }) {
+                                            Icon(
+                                                imageVector = tabIcon(tab, selected),
+                                                contentDescription = tab.label,
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = tabIcon(tab, selected),
+                                            contentDescription = tab.label,
+                                        )
+                                    }
                                 },
-                                label = { Text(tab.label) },
+                                label = { Text(tab.label, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_tab_${tab.route}"),
                             )
                         }
@@ -264,10 +300,19 @@ private fun StudioShell(
                                     activeTab = tab
                                 },
                                 icon = {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.label,
-                                    )
+                                    if (tab == StudioTab.UPDATES && hasUpdateBadge) {
+                                        BadgedBox(badge = { Badge() }) {
+                                            Icon(
+                                                imageVector = tabIcon(tab, selected),
+                                                contentDescription = tab.label,
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = tabIcon(tab, selected),
+                                            contentDescription = tab.label,
+                                        )
+                                    }
                                 },
                                 label = { Text(tab.label) },
                                 modifier = Modifier.testTag("rail_tab_${tab.route}"),
@@ -299,7 +344,28 @@ private fun StudioShell(
                             },
                             onDeleteProject = studioViewModel::deleteProject,
                             onSaveFile = { projId, fileId, path, lang, content ->
-                                studioViewModel.saveFile(projId, fileId, path, lang, content)
+                                studioViewModel.saveFile(projId, fileId, path, lang, content) {
+                                    val proj = projects.firstOrNull { it.id == projId }
+                                    val linkedRepoName = proj?.githubRepoFullName
+                                    if (updaterState.autoPushEnabled && gitHubState.isConnected && !linkedRepoName.isNullOrBlank()) {
+                                        val repoObj = gitHubState.repos.firstOrNull { it.fullName == linkedRepoName }
+                                        if (repoObj != null) {
+                                            gitHubViewModel.selectRepository(repoObj)
+                                            gitHubViewModel.pushProjectFiles(
+                                                projectId = projId,
+                                                files = listOf(
+                                                    ProjectFile(
+                                                        id = fileId.orEmpty(),
+                                                        path = path,
+                                                        language = lang,
+                                                        content = content,
+                                                    )
+                                                ),
+                                                commitMessage = "auto: update $path from Studio Mobile",
+                                            )
+                                        }
+                                    }
+                                }
                             },
                             onDeleteFile = studioViewModel::deleteFile,
                             onSendFileToBuild = { fileName, content ->
@@ -342,6 +408,15 @@ private fun StudioShell(
                             },
                             onOpenSettings = { showSettings = true },
                         )
+                        StudioTab.UPDATES -> UpdaterScreen(
+                            state = updaterState,
+                            connectedRepos = gitHubState.repos,
+                            isGitHubConnected = gitHubState.isConnected,
+                            userPhotoUrl = user.photoUrl?.toString(),
+                            userDisplayName = user.displayName ?: user.email,
+                            viewModel = updaterViewModel,
+                            onOpenSettings = { showSettings = true },
+                        )
                     }
                 }
             }
@@ -375,4 +450,5 @@ private fun tabIcon(tab: StudioTab, selected: Boolean) = when (tab) {
     StudioTab.PROJECTS -> if (selected) Icons.Filled.Folder else Icons.Outlined.Folder
     StudioTab.PROMPTS -> if (selected) Icons.Filled.LibraryBooks else Icons.Outlined.LibraryBooks
     StudioTab.GITHUB -> if (selected) Icons.Filled.Code else Icons.Outlined.Code
+    StudioTab.UPDATES -> if (selected) Icons.Filled.SystemUpdate else Icons.Outlined.SystemUpdate
 }

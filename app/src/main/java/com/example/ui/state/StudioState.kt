@@ -18,6 +18,7 @@ enum class StudioTab(val route: String, val label: String) {
     PROJECTS("projects", "Projects"),
     PROMPTS("prompts", "Prompts"),
     GITHUB("github", "GitHub"),
+    UPDATES("updates", "Updates"),
 }
 
 data class AttachedImage(

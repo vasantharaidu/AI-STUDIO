@@ -6,6 +6,7 @@
     <string name="nav_projects">Projects</string>
     <string name="nav_prompts">Prompts</string>
     <string name="nav_github">GitHub</string>
+    <string name="nav_updates">Updates</string>
 
     <!-- Auth -->
     <string name="auth_headline">AI Studio, built for your pocket.</string>

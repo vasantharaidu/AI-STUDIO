@@ -1,0 +1,106 @@
+name: Android Auto-Build & Release APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Optional extra release notes"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew || true
+
+      - name: Build Debug APK
+        env:
+          BUILD_VERSION_CODE: ${{ github.run_number }}
+          BUILD_VERSION_NAME: 1.0.${{ github.run_number }}
+        run: |
+          if [ -f "./gradlew" ]; then
+            ./gradlew :app:assembleDebug --no-daemon
+          else
+            gradle :app:assembleDebug --no-daemon
+          fi
+
+      - name: Prepare versioned APK asset
+        id: apk
+        run: |
+          VERSION_TAG="v1.0.${{ github.run_number }}"
+          APK_SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          if [ -z "$APK_SRC" ]; then
+            echo "No APK found!"
+            exit 1
+          fi
+          APK_NAME="StudioMobile-${VERSION_TAG}.apk"
+          mkdir -p dist
+          cp "$APK_SRC" "dist/${APK_NAME}"
+          SHA256=$(sha256sum "dist/${APK_NAME}" | awk '{print $1}')
+          echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=dist/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Changelog from Git Commits
+        id: changelog
+        run: |
+          LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          {
+            echo "## Studio Mobile ${{ steps.apk.outputs.version_tag }}"
+            echo ""
+            if [ -n "${{ inputs.release_notes }}" ]; then
+              echo "${{ inputs.release_notes }}"
+              echo ""
+            fi
+            echo "### Changes"
+            if [ -n "$LAST_TAG" ]; then
+              git log "${LAST_TAG}..HEAD" --pretty=format:"- %s (\`%h\` by %an)"
+            else
+              git log -n 15 --pretty=format:"- %s (\`%h\` by %an)"
+            fi
+            echo ""
+            echo ""
+            echo "### Build Details"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Branch: \`${{ github.ref_name }}\`"
+            echo "- SHA-256: \`${{ steps.apk.outputs.sha256 }}\`"
+          } > dist/CHANGELOG.md
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.apk_name }}
+          path: ${{ steps.apk.outputs.apk_path }}
+
+      - name: Publish GitHub Release with APK & Changelog
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.apk.outputs.version_tag }}
+          name: "Studio Mobile ${{ steps.apk.outputs.version_tag }}"
+          body_path: dist/CHANGELOG.md
+          files: ${{ steps.apk.outputs.apk_path }}
+          make_latest: "true"
