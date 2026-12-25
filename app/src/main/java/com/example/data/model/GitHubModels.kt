@@ -187,3 +187,17 @@ data class PutActionsSecretRequest(
     @Json(name = "encrypted_value") val encryptedValue: String,
     @Json(name = "key_id") val keyId: String,
 )
+
+@JsonClass(generateAdapter = true)
+data class CreateIssueRequest(
+    val title: String,
+    val body: String,
+    val labels: List<String> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateIssueResponse(
+    val number: Int,
+    @Json(name = "html_url") val htmlUrl: String = "",
+    val title: String = "",
+)

@@ -35,34 +35,34 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.AutoAwesome
+import com.example.ui.icons.outlined.AddComment
+import com.example.ui.icons.outlined.AttachFile
+import com.example.ui.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.CompareArrows
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DataObject
+import com.example.ui.icons.outlined.Code
+import com.example.ui.icons.outlined.CompareArrows
+import com.example.ui.icons.outlined.ContentCopy
+import com.example.ui.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Public
+import com.example.ui.icons.outlined.FolderOpen
+import com.example.ui.icons.outlined.History
+import com.example.ui.icons.outlined.Image
+import com.example.ui.icons.outlined.Link
+import com.example.ui.icons.outlined.Mic
+import com.example.ui.icons.outlined.OpenInNew
+import com.example.ui.icons.outlined.Palette
+import com.example.ui.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.Savings
+import com.example.ui.icons.outlined.Save
+import com.example.ui.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Verified
-import androidx.compose.material.icons.outlined.Widgets
+import com.example.ui.icons.outlined.Stop
+import com.example.ui.icons.outlined.Storage
+import com.example.ui.icons.outlined.Tune
+import com.example.ui.icons.outlined.Verified
+import com.example.ui.icons.outlined.Widgets
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.OutlinedButton
@@ -113,12 +113,22 @@ import com.example.data.model.PromptSession
 import com.example.data.model.StudioProject
 import com.example.ui.theme.EmeraldSync
 import com.example.data.repository.StarterCatalog
+import androidx.compose.material.icons.outlined.PlayArrow
 import com.example.ui.components.AvatarActionButton
+import com.example.ui.components.BuildGameStatus
+import com.example.ui.components.BuildWaitMiniGameSheet
+import com.example.ui.components.IdleInputAnimation
 import com.example.ui.components.RichMarkdownMessage
 import com.example.ui.components.StudioModelPill
+import com.example.ui.components.idlePromptAnimation
+import com.example.ui.components.loadIdleInputAnimation
+import com.example.ui.components.rememberActiveIdleAnimation
+import com.example.ui.components.rememberIdleHintText
+import com.example.ui.components.saveIdleInputAnimation
 import com.example.ui.state.BuildUiState
 import com.example.ui.state.ChatBubbleItem
 import com.example.ui.theme.AmberThink
+import com.example.ui.theme.CyanSpark
 import com.example.ui.viewmodel.StudioViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -134,6 +144,7 @@ fun BuildScreen(
     onOpenSettings: () -> Unit,
     onOpenStudioHub: (subTab: Int) -> Unit = {},
     hasUpdateBadge: Boolean = false,
+    externalBuildStatus: BuildGameStatus? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -146,9 +157,35 @@ fun BuildScreen(
     var showHistorySheet by remember { mutableStateOf(false) }
     var showGetCodeSheet by remember { mutableStateOf(false) }
     var showCompareSheet by remember { mutableStateOf(false) }
+    var showMiniGame by remember { mutableStateOf(false) }
+    var idleAnimMode by remember(context) { mutableStateOf(loadIdleInputAnimation(context)) }
     var editingBubble by remember { mutableStateOf<ChatBubbleItem?>(null) }
     var pendingCodeBlock by remember { mutableStateOf<ExtractedCodeBlock?>(null) }
     var pendingSaveAllBlocks by remember { mutableStateOf<List<ExtractedCodeBlock>?>(null) }
+
+    val isComposerIdle = state.promptDraft.isBlank() && !state.isGenerating
+    val activeIdleAnim = rememberActiveIdleAnimation(selectedMode = idleAnimMode, isIdle = isComposerIdle)
+    val idleHintText = rememberIdleHintText(
+        activeAnimation = activeIdleAnim,
+        isIdle = isComposerIdle,
+        defaultHint = stringResource(R.string.build_prompt_hint),
+    )
+    val liveBuildGameStatus = remember(state.isGenerating, externalBuildStatus, state.selectedModel.displayName) {
+        when {
+            externalBuildStatus?.isRunning == true -> externalBuildStatus
+            state.isGenerating -> BuildGameStatus(
+                isRunning = true,
+                title = "Generating with ${state.selectedModel.shortBadge}",
+                detail = "Play while waiting — pauses automatically when output finishes.",
+            )
+            externalBuildStatus != null -> externalBuildStatus
+            else -> BuildGameStatus(
+                isRunning = false,
+                title = "Idle — No active build",
+                detail = "Start a prompt or CI build for live auto play/pause updates.",
+            )
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.loadCachedWebCatalog(context)
@@ -727,6 +764,17 @@ fun BuildScreen(
                             modifier = Modifier.testTag("composer_token_saver_chip"),
                         )
                     }
+                    if (liveBuildGameStatus.isRunning) {
+                        item {
+                            FilterChip(
+                                selected = true,
+                                onClick = { showMiniGame = true },
+                                leadingIcon = { Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                label = { Text("Play Game") },
+                                modifier = Modifier.testTag("composer_play_game_chip"),
+                            )
+                        }
+                    }
                     item {
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -788,7 +836,7 @@ fun BuildScreen(
                         onValueChange = viewModel::updatePromptDraft,
                         placeholder = {
                             Text(
-                                text = stringResource(R.string.build_prompt_hint),
+                                text = idleHintText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -797,12 +845,24 @@ fun BuildScreen(
                         shape = RoundedCornerShape(22.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            unfocusedBorderColor = if (isComposerIdle) {
+                                androidx.compose.ui.graphics.Color.Transparent
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         ),
                         modifier = Modifier
                             .weight(1f)
+                            .idlePromptAnimation(
+                                enabled = isComposerIdle,
+                                animation = activeIdleAnim,
+                                primary = MaterialTheme.colorScheme.primary,
+                                secondary = CyanSpark,
+                                tertiary = AmberThink,
+                                cornerRadius = 22.dp,
+                            )
                             .testTag("prompt_input_field"),
                     )
 
@@ -886,6 +946,12 @@ fun BuildScreen(
             state = state,
             projects = projects,
             isolationConfigs = isolationConfigs,
+            idleAnimationMode = idleAnimMode,
+            onSelectIdleAnimation = { mode ->
+                idleAnimMode = mode
+                saveIdleInputAnimation(context, mode)
+            },
+            onOpenMiniGame = { showMiniGame = true },
             onToggleTokenSaver = viewModel::toggleTokenSaver,
             onOpenRunSettings = { showRunSettingsSheet = true },
             onOpenCompare = { showCompareSheet = true },
@@ -895,6 +961,13 @@ fun BuildScreen(
             onRefreshCoach = viewModel::refreshCoachSuggestions,
             onApplyCoachSuggestion = viewModel::applyCoachSuggestion,
             onDismiss = { showToolsSheet = false },
+        )
+    }
+
+    if (showMiniGame) {
+        BuildWaitMiniGameSheet(
+            buildStatus = liveBuildGameStatus,
+            onDismiss = { showMiniGame = false },
         )
     }
 

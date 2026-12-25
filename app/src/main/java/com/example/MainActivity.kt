@@ -14,16 +14,16 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.LibraryBooks
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.LibraryBooks
-import androidx.compose.material.icons.outlined.SystemUpdate
+import com.example.ui.icons.filled.AutoAwesome
+import com.example.ui.icons.filled.Code
+import com.example.ui.icons.filled.Folder
+import com.example.ui.icons.filled.LibraryBooks
+import com.example.ui.icons.filled.SystemUpdate
+import com.example.ui.icons.outlined.AutoAwesome
+import com.example.ui.icons.outlined.Code
+import com.example.ui.icons.outlined.Folder
+import com.example.ui.icons.outlined.LibraryBooks
+import com.example.ui.icons.outlined.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -87,6 +87,10 @@ import com.example.ui.theme.StudioMobileTheme
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.GitHubViewModel
 import com.example.ui.viewmodel.StudioViewModel
+import com.example.core.CrashGuard
+import com.example.core.UpdateNotificationHelper
+import com.example.ui.components.BuildGameStatus
+import com.example.ui.components.UpdateAvailablePopupDialog
 import com.example.ui.viewmodel.UpdaterViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -98,6 +102,9 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Capture unexpected crashes locally so diagnostics can be sent to the owner for the next fix
+        CrashGuard.install(this)
 
         // REQUIRED: Configure App Check with launch intent before setContent, ViewModels, or Firebase ops
         configureAppCheck(this, intent)
@@ -116,6 +123,7 @@ class MainActivity : ComponentActivity() {
                     StudioRoot(
                         prefsStore = prefsStore,
                         themeMode = themeMode,
+                        openUpdatesFromIntent = intent?.getBooleanExtra("open_updates_tab", false) == true,
                     )
                 }
             }
@@ -136,6 +144,7 @@ private val NAV_TABS = listOf(
 private fun StudioRoot(
     prefsStore: PreferencesStore,
     themeMode: ThemeMode,
+    openUpdatesFromIntent: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -220,6 +229,7 @@ private fun StudioRoot(
                             user = signedInUser,
                             prefsStore = prefsStore,
                             themeMode = themeMode,
+                            openUpdatesFromIntent = openUpdatesFromIntent,
                             onSignOut = {
                                 signOutUser(credentialManager, scope) {
                                     currentUser = null
@@ -238,6 +248,7 @@ private fun StudioShell(
     user: FirebaseUser,
     prefsStore: PreferencesStore,
     themeMode: ThemeMode,
+    openUpdatesFromIntent: Boolean = false,
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -303,11 +314,30 @@ private fun StudioShell(
     val hasUpdateBadge = updaterState.status is UpdaterStatus.UpdateAvailable ||
         updaterState.status is UpdaterStatus.ReadyToInstall
 
-    var activeTab by remember { mutableStateOf(StudioTab.BUILD) }
+    var activeTab by remember { mutableStateOf(if (openUpdatesFromIntent) StudioTab.UPDATES else StudioTab.BUILD) }
     var gitHubInitialSubTab by remember { mutableIntStateOf(0) }
     var promptsInitialSubTab by remember { mutableIntStateOf(0) }
     var updatesInitialSubTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
+    val hasCrashReport = remember(context, showSettings) {
+        CrashGuard.getLatestCrash(context) != null
+    }
+    var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+    var notifiedUpdateTag by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeTab, showSettings) {
+        val screenLabel = if (showSettings) "Profile & Connections" else activeTab.label
+        CrashGuard.recordScreen(context, screenLabel)
+    }
+
+    LaunchedEffect(updaterState.status) {
+        val available = updaterState.status as? UpdaterStatus.UpdateAvailable ?: return@LaunchedEffect
+        val tag = available.release.tagName
+        if (notifiedUpdateTag != tag) {
+            notifiedUpdateTag = tag
+            UpdateNotificationHelper.postUpdateAvailableNotification(context, available.release)
+        }
+    }
 
     // Live Theme Packs update state (backed by theme-packs.json in selected GitHub repo)
     var remoteThemePacks by remember { mutableStateOf<List<ThemePackSpec>>(emptyList()) }
@@ -412,21 +442,47 @@ private fun StudioShell(
 
                 Box(modifier = Modifier.weight(1f)) {
                     when (activeTab) {
-                        StudioTab.BUILD -> BuildScreen(
-                            state = buildState,
-                            projects = projects,
-                            sessions = sessions,
-                            isolationConfigs = isolationConfigs,
-                            userPhotoUrl = user.photoUrl?.toString(),
-                            userDisplayName = user.displayName ?: user.email,
-                            viewModel = studioViewModel,
-                            onOpenSettings = { showSettings = true },
-                            onOpenStudioHub = { subTab ->
-                                promptsInitialSubTab = subTab
-                                activeTab = StudioTab.PROMPTS
-                            },
-                            hasUpdateBadge = hasUpdateBadge,
-                        )
+                        StudioTab.BUILD -> {
+                            val activeCiRun = updaterState.workflowRuns.firstOrNull {
+                                it.status == "in_progress" || it.status == "queued"
+                            }
+                            val externalBuildStatus = when (val st = updaterState.status) {
+                                is UpdaterStatus.Downloading -> BuildGameStatus(
+                                    isRunning = true,
+                                    title = "Downloading ${st.release.tagName}",
+                                    detail = "${(st.progress * 100).toInt()}% downloaded · auto-pauses when ready",
+                                    progress = st.progress,
+                                )
+                                is UpdaterStatus.ReadyToInstall -> BuildGameStatus(
+                                    isRunning = false,
+                                    title = "Ready to install ${st.release.tagName}",
+                                    detail = "Download finished — open Profile → App Updates to install.",
+                                )
+                                else -> if (activeCiRun != null || updaterState.isAutoUpdateDispatching) {
+                                    BuildGameStatus(
+                                        isRunning = true,
+                                        title = "CI Build #${activeCiRun?.runNumber ?: ""} Running",
+                                        detail = "GitHub Actions is building your APK…",
+                                    )
+                                } else null
+                            }
+                            BuildScreen(
+                                state = buildState,
+                                projects = projects,
+                                sessions = sessions,
+                                isolationConfigs = isolationConfigs,
+                                userPhotoUrl = user.photoUrl?.toString(),
+                                userDisplayName = user.displayName ?: user.email,
+                                viewModel = studioViewModel,
+                                onOpenSettings = { showSettings = true },
+                                onOpenStudioHub = { subTab ->
+                                    promptsInitialSubTab = subTab
+                                    activeTab = StudioTab.PROMPTS
+                                },
+                                hasUpdateBadge = hasUpdateBadge || hasCrashReport,
+                                externalBuildStatus = externalBuildStatus,
+                            )
+                        }
                         StudioTab.PROJECTS -> ProjectsScreen(
                             projectsState = projectsState,
                             selectedProjectId = selectedProjectId,
@@ -632,6 +688,29 @@ private fun StudioShell(
                 onSignOut()
             },
             onBack = { showSettings = false },
+        )
+    }
+
+    val availableUpdate = updaterState.status as? UpdaterStatus.UpdateAvailable
+    if (availableUpdate != null &&
+        dismissedUpdateTag != availableUpdate.release.tagName &&
+        activeTab != StudioTab.UPDATES
+    ) {
+        UpdateAvailablePopupDialog(
+            release = availableUpdate.release,
+            apkAsset = availableUpdate.apkAsset,
+            onUpdateNow = {
+                dismissedUpdateTag = availableUpdate.release.tagName
+                showSettings = false
+                updatesInitialSubTab = 0
+                activeTab = StudioTab.UPDATES
+                if (availableUpdate.apkAsset != null) {
+                    updaterViewModel.downloadAndPrepareUpdate(context, availableUpdate.release)
+                }
+            },
+            onLater = {
+                dismissedUpdateTag = availableUpdate.release.tagName
+            },
         )
     }
 }

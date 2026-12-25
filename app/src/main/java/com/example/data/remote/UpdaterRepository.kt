@@ -11,7 +11,6 @@ import com.example.data.model.GitHubReleaseAsset
 import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.GitHubWorkflowRunsResponse
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -26,9 +25,12 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 interface GitHubUpdatesApi {
     @GET("repos/{owner}/{repo}/releases")
@@ -56,31 +58,35 @@ sealed interface DownloadProgress {
 }
 
 class UpdaterRepository {
-    private val moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val moshi = Moshi.Builder().build()
 
-    private fun buildClient(token: String?): OkHttpClient {
-        return OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+    // Shared HTTP client avoids rebuilding connection pools, TLS caches & threads on every update check/download
+    private val sharedHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
             .followRedirects(true)
-            .addInterceptor { chain ->
-                val builder = chain.request().newBuilder()
-                    .header("Accept", "application/vnd.github+json")
-                    .header("X-GitHub-Api-Version", "2022-11-28")
-                if (!token.isNullOrBlank()) {
-                    builder.header("Authorization", "Bearer ${token.trim()}")
-                }
-                chain.proceed(builder.build())
-            }
+            .retryOnConnectionFailure(true)
             .build()
     }
 
     private fun buildService(token: String?): GitHubUpdatesApi {
+        val authToken = token?.trim()?.takeIf { it.isNotBlank() }
+        val client = sharedHttpClient.newBuilder()
+            .readTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val builder = chain.request().newBuilder()
+                    .header("Accept", "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                if (authToken != null) {
+                    builder.header("Authorization", "Bearer $authToken")
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
         return Retrofit.Builder()
             .baseUrl("https://api.github.com/")
-            .client(buildClient(token))
+            .client(client)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
             .create(GitHubUpdatesApi::class.java)
@@ -107,11 +113,16 @@ class UpdaterRepository {
                     IllegalArgumentException("Enter repository as owner/repo (e.g. alice/studio-mobile).")
                 )
             val service = buildService(token)
-            val releases = service.listReleases(owner, repo).filterNot { it.draft }
-            val runs = try {
-                service.listWorkflowRuns(owner, repo).workflowRuns
-            } catch (_: Exception) {
-                emptyList()
+            val (releases, runs) = coroutineScope {
+                val releasesDeferred = async { service.listReleases(owner, repo).filterNot { it.draft } }
+                val runsDeferred = async {
+                    try {
+                        service.listWorkflowRuns(owner, repo).workflowRuns
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                releasesDeferred.await() to runsDeferred.await()
             }
             Result.success(releases to runs)
         } catch (e: CancellationException) {
@@ -147,12 +158,6 @@ class UpdaterRepository {
         val useApiAsset = authToken != null && asset.url.isNotBlank()
         val downloadUrl = if (useApiAsset) asset.url else asset.browserDownloadUrl
 
-        val client = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-
         val requestBuilder = Request.Builder().url(downloadUrl)
         if (useApiAsset && authToken != null) {
             requestBuilder
@@ -160,7 +165,7 @@ class UpdaterRepository {
                 .header("Authorization", "Bearer $authToken")
         }
 
-        client.newCall(requestBuilder.build()).execute().use { response ->
+        sharedHttpClient.newCall(requestBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IllegalStateException("Download failed (HTTP ${response.code}).")
             }
@@ -170,21 +175,26 @@ class UpdaterRepository {
             var downloaded = 0L
             val startNs = System.nanoTime()
             var lastEmitMs = 0L
+            var lastEmitPercent = -1
 
             body.byteStream().use { input ->
-                FileOutputStream(targetFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
+                BufferedOutputStream(FileOutputStream(targetFile), 64 * 1024).use { output ->
+                    val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
                         downloaded += read
                         val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastEmitMs >= 120L || (total > 0L && downloaded >= total)) {
+                        val pct = if (total > 0L) ((downloaded * 100L) / total).toInt() else -1
+                        val done = total > 0L && downloaded >= total
+                        // Emit at most ~3x/sec or on meaningful % change to eliminate UI jank/lag
+                        if (done || (nowMs - lastEmitMs >= 350L && pct != lastEmitPercent)) {
                             val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
                             val speed = (downloaded / elapsedSec).toLong()
                             emit(DownloadProgress.Progress(downloaded, total, speed))
                             lastEmitMs = nowMs
+                            lastEmitPercent = pct
                         }
                     }
                     output.flush()

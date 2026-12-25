@@ -29,22 +29,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.AutoAwesome
+import com.example.ui.icons.automirrored.outlined.Logout
+import com.example.ui.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Key
+import com.example.ui.icons.outlined.CloudUpload
+import com.example.ui.icons.outlined.Code
+import com.example.ui.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.OpenInNew
+import com.example.ui.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Savings
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.WarningAmber
+import com.example.ui.icons.outlined.Savings
+import com.example.ui.icons.outlined.Security
+import com.example.ui.icons.outlined.Storage
+import com.example.ui.icons.outlined.SystemUpdate
+import com.example.ui.icons.outlined.Visibility
+import com.example.ui.icons.outlined.VisibilityOff
+import com.example.ui.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -517,6 +517,17 @@ fun ProfileScreen(
                                             Text("Sign Out")
                                         }
                                     }
+                                }
+
+                                item {
+                                    ProfileFeedbackCard(
+                                        targetRepoFullName = updaterState.repoFullName.ifBlank {
+                                            gitHubState.selectedRepo?.fullName.orEmpty()
+                                        },
+                                        gitHubToken = gitHubToken,
+                                        onCopy = ::copyValue,
+                                        onFeedback = onCopyFeedback,
+                                    )
                                 }
                             }
 

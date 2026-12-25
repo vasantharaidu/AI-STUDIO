@@ -17,14 +17,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.CompareArrows
-import androidx.compose.material.icons.outlined.Palette
+import com.example.ui.icons.outlined.AutoAwesome
+import com.example.ui.icons.outlined.Code
+import com.example.ui.icons.outlined.CompareArrows
+import com.example.ui.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Savings
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.Tune
+import com.example.ui.icons.outlined.Savings
+import com.example.ui.icons.outlined.Storage
+import com.example.ui.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -44,8 +44,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.PlayArrow
 import com.example.core.ProjectIsolationConfig
 import com.example.data.model.StudioProject
+import com.example.ui.components.IdleInputAnimation
 import com.example.ui.state.BuildUiState
 import com.example.ui.state.CoachSuggestion
 import com.example.ui.theme.EmeraldSync
@@ -61,6 +63,9 @@ fun BuildToolsSheet(
     state: BuildUiState,
     projects: List<StudioProject>,
     isolationConfigs: Map<String, ProjectIsolationConfig>,
+    idleAnimationMode: IdleInputAnimation = IdleInputAnimation.AUTO_CYCLE,
+    onSelectIdleAnimation: (IdleInputAnimation) -> Unit = {},
+    onOpenMiniGame: () -> Unit = {},
     onToggleTokenSaver: () -> Unit,
     onOpenRunSettings: () -> Unit,
     onOpenCompare: () -> Unit,
@@ -173,6 +178,35 @@ fun BuildToolsSheet(
                     onClick = { onDismiss(); onOpenStudioHub(2) },
                     modifier = Modifier.weight(1f),
                 )
+                ToolTile(
+                    icon = Icons.Outlined.PlayArrow,
+                    label = "Mini-Game",
+                    onClick = { onDismiss(); onOpenMiniGame() },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // 3. Idle Chat Input Animations (10 effects + Auto Cycle)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Idle Input Animation",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IdleInputAnimation.entries.forEach { mode ->
+                        FilterChip(
+                            selected = idleAnimationMode == mode,
+                            onClick = { onSelectIdleAnimation(mode) },
+                            label = { Text(mode.label, maxLines = 1) },
+                            modifier = Modifier.testTag("idle_anim_${mode.name.lowercase()}"),
+                        )
+                    }
+                }
             }
 
             if (projects.isNotEmpty()) {

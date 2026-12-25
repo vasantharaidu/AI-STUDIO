@@ -34,16 +34,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import com.example.ui.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.InstallMobile
+import com.example.ui.icons.outlined.CloudDownload
+import com.example.ui.icons.outlined.Download
+import com.example.ui.icons.outlined.ErrorOutline
+import com.example.ui.icons.outlined.InstallMobile
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.RocketLaunch
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.SystemUpdate
+import com.example.ui.icons.outlined.RocketLaunch
+import com.example.ui.icons.outlined.Schedule
+import com.example.ui.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -111,7 +111,7 @@ fun SciFiInstallDeck(
 
     val basePeriod = (3600f / blueprint.speedMultiplier).toInt().coerceIn(1800, 6200)
     val infinite = rememberInfiniteTransition(label = "scifi_bp_${blueprint.seedId}")
-    val sweep by infinite.animateFloat(
+    val sweepState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -120,7 +120,7 @@ fun SciFiInstallDeck(
         ),
         label = "bp_sweep",
     )
-    val fastSweep by infinite.animateFloat(
+    val fastSweepState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -129,7 +129,7 @@ fun SciFiInstallDeck(
         ),
         label = "bp_fast",
     )
-    val pulse by infinite.animateFloat(
+    val pulseState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -138,7 +138,7 @@ fun SciFiInstallDeck(
         ),
         label = "bp_pulse",
     )
-    val phase by infinite.animateFloat(
+    val phaseState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -183,9 +183,9 @@ fun SciFiInstallDeck(
                     secondary = secondary,
                     tertiary = tertiary,
                     particleCount = blueprint.particleCount,
-                    phase = phase,
-                    pulse = pulse,
-                    sweep = sweep,
+                    phase = phaseState.value,
+                    pulse = pulseState.value,
+                    sweep = sweepState.value,
                 )
                 drawHudFrameOverlay(
                     style = blueprint.hudFrame,
@@ -235,8 +235,9 @@ fun SciFiInstallDeck(
                             Box(
                                 modifier = Modifier
                                     .size(6.dp)
+                                    .graphicsLayer { alpha = 0.55f + 0.45f * pulseState.value }
                                     .clip(CircleShape)
-                                    .background(statusColor.copy(alpha = 0.55f + 0.45f * pulse)),
+                                    .background(statusColor),
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
@@ -288,9 +289,9 @@ fun SciFiInstallDeck(
                             primary = primary,
                             secondary = secondary,
                             tertiary = tertiary,
-                            sweep = sweep,
-                            fastSweep = fastSweep,
-                            pulse = pulse,
+                            sweep = sweepState.value,
+                            fastSweep = fastSweepState.value,
+                            pulse = pulseState.value,
                             status = status,
                         )
                     }
@@ -317,7 +318,7 @@ fun SciFiInstallDeck(
                                 .size(68.dp)
                                 .graphicsLayer {
                                     val s = if (status is UpdaterStatus.UpdateAvailable || status is UpdaterStatus.ReadyToInstall) {
-                                        0.94f + 0.1f * pulse
+                                        0.94f + 0.1f * pulseState.value
                                     } else {
                                         1f
                                     }

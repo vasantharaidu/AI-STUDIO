@@ -22,16 +22,16 @@ import com.example.data.model.GitRefResponse
 import com.example.data.model.ProjectFile
 import com.example.data.model.PushResult
 import com.example.data.model.PutActionsSecretRequest
+import com.example.data.model.CreateIssueRequest
+import com.example.data.model.CreateIssueResponse
 import com.example.data.model.PutFileRequest
 import com.example.data.model.PutFileResponse
 import com.example.data.model.UpdateRefRequest
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.HttpException
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -166,6 +166,13 @@ interface GitHubApiService {
         @Body request: PutActionsSecretRequest,
     ): Response<Unit>
 
+    @POST("repos/{owner}/{repo}/issues")
+    suspend fun createIssue(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Body request: CreateIssueRequest,
+    ): CreateIssueResponse
+
     @POST("repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches")
     suspend fun dispatchWorkflow(
         @Path("owner") owner: String,
@@ -194,14 +201,9 @@ data class GitHubVerifiedAccount(
 )
 
 class GitHubRepository {
-    private val moshi: Moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
+    private val moshi: Moshi = Moshi.Builder().build()
 
     private fun buildService(token: String): GitHubApiService {
-        val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.NONE
-        }
         val client = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -214,7 +216,6 @@ class GitHubRepository {
                     .build()
                 chain.proceed(request)
             }
-            .addInterceptor(logging)
             .build()
 
         return Retrofit.Builder()
@@ -819,6 +820,33 @@ class GitHubRepository {
                 service.getGitCommit(owner, repo, sha).message.orEmpty().lineSequence().firstOrNull().orEmpty()
             }.getOrDefault("")
             Result.success(sha to msg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
+    suspend fun createIssue(
+        token: String,
+        owner: String,
+        repo: String,
+        title: String,
+        body: String,
+        labels: List<String> = emptyList(),
+    ): Result<CreateIssueResponse> = withContext(Dispatchers.IO) {
+        try {
+            val service = buildService(token)
+            val created = service.createIssue(
+                owner = owner,
+                repo = repo,
+                request = CreateIssueRequest(
+                    title = title,
+                    body = body,
+                    labels = labels,
+                ),
+            )
+            Result.success(created)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

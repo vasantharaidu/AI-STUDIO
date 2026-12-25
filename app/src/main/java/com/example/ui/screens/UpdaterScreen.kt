@@ -42,22 +42,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.AutoMode
+import com.example.ui.icons.outlined.AutoAwesome
+import com.example.ui.icons.outlined.AutoMode
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.InstallMobile
-import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material.icons.outlined.PlayCircle
+import com.example.ui.icons.outlined.CloudDownload
+import com.example.ui.icons.outlined.CloudUpload
+import com.example.ui.icons.outlined.Download
+import com.example.ui.icons.outlined.ErrorOutline
+import com.example.ui.icons.outlined.ExpandLess
+import com.example.ui.icons.outlined.ExpandMore
+import com.example.ui.icons.outlined.InstallMobile
+import com.example.ui.icons.outlined.NewReleases
+import com.example.ui.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.RocketLaunch
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.SystemUpdate
+import com.example.ui.icons.outlined.RocketLaunch
+import com.example.ui.icons.outlined.Schedule
+import com.example.ui.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -106,8 +106,11 @@ import com.example.data.model.UpdaterStatus
 import com.example.data.model.UpdaterUiState
 import com.example.core.SciFiVisualGenerator
 import com.example.core.SciFiVisualStore
+import androidx.compose.material.icons.outlined.PlayArrow
 import com.example.ui.components.AvatarActionButton
 import com.example.ui.components.BeginnerFeedbackBanner
+import com.example.ui.components.BuildGameStatus
+import com.example.ui.components.BuildWaitMiniGameSheet
 import com.example.ui.components.GitHubFeedbackAction
 import com.example.ui.components.SciFiInstallDeck
 import com.example.ui.theme.AmberThink
@@ -158,6 +161,50 @@ fun UpdaterScreen(
     }
     var isGeneratingVisual by remember { mutableStateOf(false) }
     var visualError by remember { mutableStateOf<String?>(null) }
+    var showMiniGame by remember { mutableStateOf(false) }
+    val activeCiRun = remember(state.workflowRuns) {
+        state.workflowRuns.firstOrNull { it.status == "in_progress" || it.status == "queued" }
+    }
+    val gameBuildStatus = remember(state.status, activeCiRun, state.isAutoUpdateDispatching) {
+        when (val st = state.status) {
+            is UpdaterStatus.Downloading -> BuildGameStatus(
+                isRunning = true,
+                title = "Downloading ${st.release.tagName}",
+                detail = "${(st.progress * 100).toInt()}% complete · auto-pauses when ready to install",
+                progress = st.progress,
+            )
+            UpdaterStatus.Checking -> BuildGameStatus(
+                isRunning = true,
+                title = "Checking for updates…",
+                detail = "Scanning GitHub Releases & CI runs",
+            )
+            is UpdaterStatus.ReadyToInstall -> BuildGameStatus(
+                isRunning = false,
+                title = "Ready to install ${st.release.tagName}",
+                detail = "Download complete! Close game to tap Install Update.",
+            )
+            is UpdaterStatus.Error -> BuildGameStatus(
+                isRunning = false,
+                title = "Update paused",
+                detail = st.message,
+                isError = true,
+            )
+            else -> if (activeCiRun != null || state.isAutoUpdateDispatching) {
+                BuildGameStatus(
+                    isRunning = true,
+                    title = "CI Build #${activeCiRun?.runNumber ?: ""} Running",
+                    detail = activeCiRun?.headBranch?.let { "Branch: $it · auto-pauses when built" }
+                        ?: "Building APK on GitHub Actions…",
+                )
+            } else {
+                BuildGameStatus(
+                    isRunning = false,
+                    title = "No active build",
+                    detail = "Start a download or CI build for live play/pause sync.",
+                )
+            }
+        }
+    }
 
     fun synthesizeFreshVisual(forceNew: Boolean) {
         if (isGeneratingVisual) return
@@ -182,15 +229,10 @@ fun UpdaterScreen(
         }
     }
 
-    // Automatically synthesize a brand-new AI sci-fi visual whenever a new update version/commit arrives
+    // Load cached or instant local sci-fi blueprint immediately (no background network call competing with downloads)
     LaunchedEffect(updateKey) {
         val saved = visualStore.getBlueprintForUpdate(updateKey)
-        if (saved != null) {
-            scifiBlueprint = saved
-        } else {
-            scifiBlueprint = SciFiVisualGenerator.localSeedBlueprint(updateKey, creatorCredit)
-            synthesizeFreshVisual(forceNew = false)
-        }
+        scifiBlueprint = saved ?: SciFiVisualGenerator.localSeedBlueprint(updateKey, creatorCredit)
     }
 
     var repoDraft by remember(state.repoFullName) { mutableStateOf(state.repoFullName) }
@@ -226,6 +268,16 @@ fun UpdaterScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (gameBuildStatus.isRunning) {
+                    TextButton(
+                        onClick = { showMiniGame = true },
+                        modifier = Modifier.testTag("updater_play_game_button"),
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("Play")
+                    }
                 }
                 TextButton(
                     onClick = { viewModel.openAiUpdateWindow(forceRegenerate = true) },
@@ -732,6 +784,13 @@ fun UpdaterScreen(
             },
             onInstall = { path -> viewModel.installDownloadedApk(context, path) },
             onDismiss = viewModel::closeAiUpdateWindow,
+        )
+    }
+
+    if (showMiniGame) {
+        BuildWaitMiniGameSheet(
+            buildStatus = gameBuildStatus,
+            onDismiss = { showMiniGame = false },
         )
     }
 }

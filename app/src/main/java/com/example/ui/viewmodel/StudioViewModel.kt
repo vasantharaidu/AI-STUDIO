@@ -587,7 +587,11 @@ class StudioViewModel(
             if (state.systemInstruction.isNotBlank()) append(state.systemInstruction.trim())
             if (state.tokenSaverEnabled) {
                 if (isNotEmpty()) append("\n\n")
-                append("Be concise and direct. Deliver high-quality, ready-to-use output with minimum tokens and zero repetitive filler.")
+                append(
+                    "Infer the user's real goal from context and deliver superior, complete, ready-to-use output on the first pass using minimum tokens. " +
+                        "Never repeat earlier answers, restate the prompt, add filler intros/outros, or ask unnecessary/repetitive clarifying questions — " +
+                        "pick the smartest default and note any key assumption in one short line. Only ask a question if strictly blocked."
+                )
             }
             if (linkedProject != null) {
                 val isoCfg = _isolationConfigs.value[linkedProject.id]
