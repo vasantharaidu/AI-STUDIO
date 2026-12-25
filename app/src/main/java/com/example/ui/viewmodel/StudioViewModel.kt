@@ -383,7 +383,14 @@ class StudioViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Gemini generation error", e)
-                markBubbleError(modelBubbleId, e.localizedMessage ?: "Generation failed. Check connection and try again.")
+                val rawMsg = e.localizedMessage ?: e.message ?: "Generation failed. Check connection and try again."
+                val lower = rawMsg.lowercase()
+                val displayMsg = if ("app check" in lower || "app id" in lower || "attestation" in lower || "403" in lower) {
+                    "$rawMsg\n\nTip: On a standalone debug APK, open your avatar → Settings, copy the App Check Debug Token, and register it in Firebase Console → App Check → Manage debug tokens."
+                } else {
+                    rawMsg
+                }
+                markBubbleError(modelBubbleId, displayMsg)
             }
         }
     }

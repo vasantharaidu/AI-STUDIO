@@ -1,6 +1,10 @@
 package com.example.data.remote
 
 import android.util.Base64
+import com.example.core.GitHubSealedBox
+import com.example.data.model.ActionsPublicKeyResponse
+import com.example.data.model.ActionsSecretSummary
+import com.example.data.model.ActionsSecretsListResponse
 import com.example.data.model.CreateBlobRequest
 import com.example.data.model.CreateBlobResponse
 import com.example.data.model.CreateCommitRequest
@@ -17,6 +21,7 @@ import com.example.data.model.GitHubUser
 import com.example.data.model.GitRefResponse
 import com.example.data.model.ProjectFile
 import com.example.data.model.PushResult
+import com.example.data.model.PutActionsSecretRequest
 import com.example.data.model.PutFileRequest
 import com.example.data.model.PutFileResponse
 import com.example.data.model.UpdateRefRequest
@@ -28,6 +33,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.HttpException
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
@@ -134,6 +140,27 @@ interface GitHubApiService {
         @Path("branch", encoded = true) branch: String,
         @Body request: UpdateRefRequest,
     ): GitRefResponse
+
+    @GET("repos/{owner}/{repo}/actions/secrets")
+    suspend fun listActionsSecrets(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Query("per_page") perPage: Int = 50,
+    ): ActionsSecretsListResponse
+
+    @GET("repos/{owner}/{repo}/actions/secrets/public-key")
+    suspend fun getActionsPublicKey(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+    ): ActionsPublicKeyResponse
+
+    @PUT("repos/{owner}/{repo}/actions/secrets/{secret_name}")
+    suspend fun putActionsSecret(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Path("secret_name") secretName: String,
+        @Body request: PutActionsSecretRequest,
+    ): Response<Unit>
 }
 
 class GitHubRepository {
@@ -172,7 +199,7 @@ class GitHubRepository {
         return if (e is HttpException) {
             when (e.code()) {
                 401 -> "Invalid or expired GitHub token (401). Check your PAT."
-                403 -> "GitHub permission denied or rate limit reached (403)."
+                403 -> "GitHub permission denied or rate limit reached (403). Fine-grained PATs need Contents + Actions Secrets write access."
                 404 -> "Repository, branch, or file not found (404)."
                 409 -> "Branch conflict (409). Refresh branches and retry."
                 422 -> "GitHub validation error (422). Check repo name or file paths."
@@ -367,6 +394,9 @@ class GitHubRepository {
                 var lastUrl = repo.htmlUrl
                 for (file in files) {
                     val normalizedPath = file.path.trim().trimStart('/').replace('\\', '/')
+                    require(normalizedPath.isNotBlank() && !normalizedPath.contains("..")) {
+                        "Invalid file path: ${file.path}"
+                    }
                     val encoded = Base64.encodeToString(
                         file.content.toByteArray(StandardCharsets.UTF_8),
                         Base64.NO_WRAP,
@@ -402,6 +432,62 @@ class GitHubRepository {
                     )
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
+    suspend fun listRepoSecrets(
+        token: String,
+        owner: String,
+        repo: String,
+    ): Result<List<ActionsSecretSummary>> = withContext(Dispatchers.IO) {
+        try {
+            val response = buildService(token).listActionsSecrets(owner, repo)
+            Result.success(response.secrets.sortedBy { it.name })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
+    suspend fun uploadRepoSecret(
+        token: String,
+        owner: String,
+        repo: String,
+        secretName: String,
+        secretValue: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val cleanName = secretName.trim().uppercase()
+            require(cleanName.matches(Regex("^[A-Z_][A-Z0-9_]*$"))) {
+                "Secret name must use A-Z, 0-9, and underscores (cannot start with a digit)."
+            }
+            require(!cleanName.startsWith("GITHUB_")) {
+                "Secret names cannot start with GITHUB_."
+            }
+            require(secretValue.isNotEmpty()) {
+                "Secret value cannot be empty."
+            }
+            val service = buildService(token)
+            val publicKey = service.getActionsPublicKey(owner, repo)
+            val encryptedValue = GitHubSealedBox.encryptForGitHub(secretValue, publicKey.key)
+            val response = service.putActionsSecret(
+                owner = owner,
+                repo = repo,
+                secretName = cleanName,
+                request = PutActionsSecretRequest(
+                    encryptedValue = encryptedValue,
+                    keyId = publicKey.keyId,
+                ),
+            )
+            if (!response.isSuccessful) {
+                throw HttpException(response)
+            }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

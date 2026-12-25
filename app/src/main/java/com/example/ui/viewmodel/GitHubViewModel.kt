@@ -170,6 +170,7 @@ class GitHubViewModel(
                 previewFilePath = null,
                 previewFileContent = null,
                 lastPushResult = null,
+                repoSecrets = emptyList(),
             )
         }
         loadBranches(repo)
@@ -321,6 +322,115 @@ class GitHubViewModel(
                     it.copy(
                         isPushing = false,
                         errorMessage = err.localizedMessage ?: "Push failed.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadRepoSecrets() {
+        val token = activeToken ?: return
+        val repo = _uiState.value.selectedRepo ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingSecrets = true, errorMessage = null) }
+            gitHubRepository.listRepoSecrets(token, repo.owner.login, repo.name)
+                .onSuccess { secrets ->
+                    _uiState.update { it.copy(isLoadingSecrets = false, repoSecrets = secrets) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingSecrets = false,
+                            errorMessage = err.localizedMessage ?: "Could not load Actions secrets.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun uploadRepoSecret(secretName: String, secretValue: String, onSuccess: () -> Unit = {}) {
+        val token = activeToken ?: run {
+            _uiState.update { it.copy(errorMessage = "Connect your GitHub account first.") }
+            return
+        }
+        val repo = _uiState.value.selectedRepo ?: run {
+            _uiState.update { it.copy(errorMessage = "Select a target repository first.") }
+            return
+        }
+        val cleanName = secretName.trim().uppercase()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUploadingSecret = true, errorMessage = null, infoMessage = null) }
+            gitHubRepository.uploadRepoSecret(
+                token = token,
+                owner = repo.owner.login,
+                repo = repo.name,
+                secretName = cleanName,
+                secretValue = secretValue,
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isUploadingSecret = false,
+                        infoMessage = "Encrypted & saved secret $cleanName in ${repo.fullName}.",
+                    )
+                }
+                loadRepoSecrets()
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isUploadingSecret = false,
+                        errorMessage = err.localizedMessage ?: "Failed to upload secret $cleanName.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun pushDirectFile(
+        path: String,
+        content: String,
+        commitMessage: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        val token = activeToken ?: run {
+            _uiState.update { it.copy(errorMessage = "Connect your GitHub account first.") }
+            return
+        }
+        val repo = _uiState.value.selectedRepo ?: run {
+            _uiState.update { it.copy(errorMessage = "Select a target repository first.") }
+            return
+        }
+        val branch = _uiState.value.selectedBranch.ifBlank { repo.defaultBranch }
+        val normalizedPath = path.trim().trimStart('/').replace('\\', '/')
+        val file = ProjectFile(
+            id = "direct_${normalizedPath.hashCode()}",
+            path = normalizedPath,
+            language = normalizedPath.substringAfterLast('.', "txt"),
+            content = content,
+        )
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPushingFile = true, errorMessage = null, infoMessage = null) }
+            gitHubRepository.pushFiles(
+                token = token,
+                repo = repo,
+                branch = branch,
+                commitMessage = commitMessage,
+                files = listOf(file),
+            ).onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        isPushingFile = false,
+                        lastPushResult = res,
+                        infoMessage = "Committed $normalizedPath to ${repo.fullName}@$branch (${res.commitSha.take(7)}).",
+                    )
+                }
+                loadBranches(repo)
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isPushingFile = false,
+                        errorMessage = err.localizedMessage ?: "Failed to commit $normalizedPath.",
                     )
                 }
             }

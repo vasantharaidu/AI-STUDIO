@@ -242,6 +242,13 @@ private fun StudioShell(
             studioViewModel.clearSnackbar()
         }
     }
+    LaunchedEffect(updaterState.actionBanner, activeTab) {
+        val msg = updaterState.actionBanner
+        if (msg != null && activeTab != StudioTab.UPDATES) {
+            snackbarHostState.showSnackbar(msg)
+            updaterViewModel.clearBanner()
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 680.dp
@@ -407,6 +414,10 @@ private fun StudioShell(
                                 activeTab = StudioTab.BUILD
                             },
                             onOpenSettings = { showSettings = true },
+                            isWorkflowPushing = updaterState.isWorkflowPushing,
+                            onPushWorkflow = { repo, branch ->
+                                updaterViewModel.pushAutoReleaseWorkflow(repo, branch)
+                            },
                         )
                         StudioTab.UPDATES -> UpdaterScreen(
                             state = updaterState,

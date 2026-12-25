@@ -11,30 +11,47 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
+import com.example.core.getAppSigningSha1
+import com.example.core.getFirebaseAppId
+import com.example.core.getStoredAppCheckDebugToken
 import com.example.data.model.GeminiModelSpec
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.auth.FirebaseUser
@@ -52,7 +69,16 @@ fun SettingsSheet(
     onSignOut: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val firebaseAppId = remember(context) { getFirebaseAppId(context) }
+    val appSha1 = remember(context) { getAppSigningSha1(context) }
+    val appCheckDebugToken = remember(context) {
+        if (BuildConfig.DEBUG) getStoredAppCheckDebugToken(context) else null
+    }
+    var copiedLabel by remember { mutableStateOf<String?>(null) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -62,6 +88,7 @@ fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
         ) {
@@ -129,6 +156,59 @@ fun SettingsSheet(
                 }
             }
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Text("App Diagnostics", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    DiagnosticCopyRow(
+                        label = "Firebase App ID",
+                        value = firebaseAppId ?: "Not loaded",
+                        copied = copiedLabel == "app_id",
+                        onCopy = firebaseAppId?.let { value ->
+                            {
+                                clipboard.setText(AnnotatedString(value))
+                                copiedLabel = "app_id"
+                            }
+                        },
+                        testTag = "copy_firebase_app_id_button",
+                    )
+                    DiagnosticCopyRow(
+                        label = "App SHA-1",
+                        value = appSha1 ?: "Unavailable",
+                        copied = copiedLabel == "sha1",
+                        onCopy = appSha1?.let { value ->
+                            {
+                                clipboard.setText(AnnotatedString(value))
+                                copiedLabel = "sha1"
+                            }
+                        },
+                        testTag = "copy_settings_sha1_button",
+                    )
+                    if (BuildConfig.DEBUG) {
+                        DiagnosticCopyRow(
+                            label = "App Check Debug Token",
+                            value = appCheckDebugToken ?: "Generated after first AI request",
+                            copied = copiedLabel == "appcheck",
+                            onCopy = appCheckDebugToken?.let { value ->
+                                {
+                                    clipboard.setText(AnnotatedString(value))
+                                    copiedLabel = "appcheck"
+                                }
+                            },
+                            testTag = "copy_appcheck_token_button",
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(6.dp))
             OutlinedButton(
                 onClick = onSignOut,
@@ -142,6 +222,48 @@ fun SettingsSheet(
                 Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.settings_sign_out))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticCopyRow(
+    label: String,
+    value: String,
+    copied: Boolean,
+    onCopy: (() -> Unit)?,
+    testTag: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (copied) "$label (Copied)" else label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onCopy != null) {
+            IconButton(
+                onClick = onCopy,
+                modifier = Modifier.testTag(testTag),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = "Copy $label",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

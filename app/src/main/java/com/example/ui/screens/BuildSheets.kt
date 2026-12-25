@@ -587,8 +587,10 @@ fun SaveCodeToProjectDialog(
                     if (createNew) {
                         val name = newProjectName.trim().ifBlank { "AI Studio Project" }
                         onCreateProjectAndSave(name, cleanPath, block.language, block.code)
-                    } else if (!selectedProjectId.isNullOrBlank()) {
-                        onSave(selectedProjectId!!, cleanPath, block.language, block.code)
+                    } else {
+                        selectedProjectId?.takeIf { it.isNotBlank() }?.let { projId ->
+                            onSave(projId, cleanPath, block.language, block.code)
+                        }
                     }
                     onDismiss()
                 },

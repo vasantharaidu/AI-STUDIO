@@ -43,12 +43,13 @@
     <!-- GitHub -->
     <string name="github_title">GitHub</string>
     <string name="github_connect_title">Connect GitHub</string>
-    <string name="github_connect_desc">Paste a GitHub Personal Access Token (repo scope) to browse repositories, import files, and push commits directly from mobile.</string>
+    <string name="github_connect_desc">Paste a GitHub Personal Access Token (repo + Actions secrets write) to browse repos, push commits, and upload CI secrets directly from mobile.</string>
     <string name="github_token_label">Personal Access Token</string>
     <string name="github_connect_button">Connect Account</string>
     <string name="github_disconnect">Disconnect</string>
     <string name="github_push_tab">Push</string>
     <string name="github_repos_tab">Repos</string>
+    <string name="github_secrets_tab">Secrets</string>
     <string name="github_new_repo">New Repo</string>
     <string name="github_push_commit">Commit &amp; Push</string>
 

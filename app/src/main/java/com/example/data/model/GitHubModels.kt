@@ -161,3 +161,28 @@ data class PushResult(
     val repoFullName: String,
     val branch: String,
 )
+
+@JsonClass(generateAdapter = true)
+data class ActionsPublicKeyResponse(
+    @Json(name = "key_id") val keyId: String,
+    val key: String, // Base64-encoded 32-byte X25519 public key
+)
+
+@JsonClass(generateAdapter = true)
+data class ActionsSecretSummary(
+    val name: String,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class ActionsSecretsListResponse(
+    @Json(name = "total_count") val totalCount: Int = 0,
+    val secrets: List<ActionsSecretSummary> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class PutActionsSecretRequest(
+    @Json(name = "encrypted_value") val encryptedValue: String,
+    @Json(name = "key_id") val keyId: String,
+)

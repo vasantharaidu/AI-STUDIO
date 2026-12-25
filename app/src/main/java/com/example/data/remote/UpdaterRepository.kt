@@ -143,7 +143,8 @@ class UpdaterRepository {
         val targetFile = File(updatesDir, safeFileName)
 
         // Use API asset URL when token is present (supports private repos), else browser URL
-        val useApiAsset = !token.isNullOrBlank() && asset.url.isNotBlank()
+        val authToken = token?.trim()?.takeIf { it.isNotBlank() }
+        val useApiAsset = authToken != null && asset.url.isNotBlank()
         val downloadUrl = if (useApiAsset) asset.url else asset.browserDownloadUrl
 
         val client = OkHttpClient.Builder()
@@ -153,41 +154,41 @@ class UpdaterRepository {
             .build()
 
         val requestBuilder = Request.Builder().url(downloadUrl)
-        if (useApiAsset) {
+        if (useApiAsset && authToken != null) {
             requestBuilder
                 .header("Accept", "application/octet-stream")
-                .header("Authorization", "Bearer ${token!!.trim()}")
+                .header("Authorization", "Bearer $authToken")
         }
 
-        val response = client.newCall(requestBuilder.build()).execute()
-        if (!response.isSuccessful) {
-            response.close()
-            throw IllegalStateException("Download failed (HTTP ${response.code}).")
-        }
+        client.newCall(requestBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Download failed (HTTP ${response.code}).")
+            }
 
-        val body = response.body ?: throw IllegalStateException("Empty download response.")
-        val total = if (body.contentLength() > 0L) body.contentLength() else asset.size
-        var downloaded = 0L
-        val startNs = System.nanoTime()
-        var lastEmitMs = 0L
+            val body = response.body ?: throw IllegalStateException("Empty download response.")
+            val total = if (body.contentLength() > 0L) body.contentLength() else asset.size
+            var downloaded = 0L
+            val startNs = System.nanoTime()
+            var lastEmitMs = 0L
 
-        body.byteStream().use { input ->
-            FileOutputStream(targetFile).use { output ->
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read == -1) break
-                    output.write(buffer, 0, read)
-                    downloaded += read
-                    val nowMs = System.currentTimeMillis()
-                    if (nowMs - lastEmitMs >= 120L || (total > 0L && downloaded >= total)) {
-                        val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
-                        val speed = (downloaded / elapsedSec).toLong()
-                        emit(DownloadProgress.Progress(downloaded, total, speed))
-                        lastEmitMs = nowMs
+            body.byteStream().use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastEmitMs >= 120L || (total > 0L && downloaded >= total)) {
+                            val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.1)
+                            val speed = (downloaded / elapsedSec).toLong()
+                            emit(DownloadProgress.Progress(downloaded, total, speed))
+                            lastEmitMs = nowMs
+                        }
                     }
+                    output.flush()
                 }
-                output.flush()
             }
         }
         emit(DownloadProgress.Complete(targetFile))

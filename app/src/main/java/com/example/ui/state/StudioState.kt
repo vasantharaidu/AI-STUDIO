@@ -2,6 +2,7 @@ package com.example.ui.state
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.example.data.model.ActionsSecretSummary
 import com.example.data.model.GeminiModelSpec
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubContentItem
@@ -81,6 +82,10 @@ data class GitHubUiState(
     val isPushing: Boolean = false,
     val lastPushResult: PushResult? = null,
     val isCreatingRepo: Boolean = false,
+    val repoSecrets: List<ActionsSecretSummary> = emptyList(),
+    val isLoadingSecrets: Boolean = false,
+    val isUploadingSecret: Boolean = false,
+    val isPushingFile: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
 )

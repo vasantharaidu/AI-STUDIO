@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import androidx.activity.ComponentActivity
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -14,6 +15,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.NoCredentialException
+import androidx.lifecycle.lifecycleScope
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -24,6 +26,7 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -31,6 +34,7 @@ import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 
 private const val AUTH_TAG = "Auth"
+private var autoSignInJob: Job? = null
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -79,20 +83,19 @@ private fun isConfigOrAuthRejection(message: String?): Boolean {
         lower.contains("configuration")
 }
 
-private fun buildFriendlyAuthError(context: Context, error: Throwable): String {
+private fun buildFriendlyAuthError(context: Context, step: String, error: Throwable): String {
     val raw = error.localizedMessage ?: error.message.orEmpty()
     val sha1 = getAppSigningSha1(context)
+    val shaLine = if (!sha1.isNullOrBlank()) "\n\nApp SHA-1: $sha1" else ""
+    val pkgLine = "\nPackage: ${context.packageName}"
     return if (isConfigOrAuthRejection(raw)) {
-        val shaHint = if (!sha1.isNullOrBlank()) {
-            "\n\nApp SHA-1: $sha1"
-        } else ""
-        "Google Sign-In rejected this build's signing key (SHA-1 mismatch). " +
-            "Add this app's SHA-1 in Firebase Console (Project Settings → Android app) " +
-            "or rebuild in GitHub Actions with DEBUG_KEYSTORE_BASE64.$shaHint"
+        "Google Sign-In rejected this build's signing key (SHA-1 mismatch).\n" +
+            "Reason ($step): $raw" +
+            shaLine + pkgLine
     } else if (raw.isNotBlank()) {
-        raw
+        "Sign-in failed at $step: $raw (${error.javaClass.simpleName})$shaLine"
     } else {
-        "Sign in failed. Please try again."
+        "Sign-in failed at $step (${error.javaClass.simpleName}).$shaLine"
     }
 }
 
@@ -126,12 +129,16 @@ fun attemptAutoSignIn(
         .addCredentialOption(googleIdOption)
         .build()
 
-    scope.launch {
+    autoSignInJob?.cancel()
+    val runnerScope = (activity as? ComponentActivity)?.lifecycleScope ?: scope
+    autoSignInJob = runnerScope.launch {
         try {
             val credential = credentialManager.getCredential(activity, request).credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+                withContext(NonCancellable) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+                }
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
@@ -153,6 +160,10 @@ fun onGoogleSignInClicked(
     onAuthError: (String) -> Unit,
     onAuthCancelled: () -> Unit = {},
 ) {
+    // Cancel any overlapping startup auto-sign-in attempt so Credential Manager handles only this request.
+    autoSignInJob?.cancel()
+    autoSignInJob = null
+
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context.")
         return
@@ -168,26 +179,41 @@ fun onGoogleSignInClicked(
         .addCredentialOption(signInOption)
         .build()
 
-    scope.launch {
+    // Use Activity lifecycleScope instead of Compose rememberCoroutineScope so recomposition never cancels sign-in.
+    val runnerScope = (activity as? ComponentActivity)?.lifecycleScope ?: scope
+    runnerScope.launch {
+        var step = "account_picker"
         try {
             val credential = credentialManager.getCredential(activity, request).credential
+            step = "token_parse"
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                val result = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+                step = "firebase_auth"
+                val result = withContext(NonCancellable) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+                }
                 if (result.user != null) {
                     onAuthSuccess()
                 } else {
-                    onAuthError("Google Sign-In returned an empty user session. Please try again.")
+                    onAuthError("Google Sign-In returned an empty user session at firebase_auth.")
                 }
             } else {
-                onAuthError("Unexpected credential type received.")
+                onAuthError("Unexpected credential type received: ${credential.type}")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            if (isConfigOrAuthRejection(e.message)) {
-                onAuthError(buildFriendlyAuthError(context, e))
+            val msg = e.message.orEmpty()
+            val sha1 = getAppSigningSha1(context)
+            val shaLine = if (!sha1.isNullOrBlank()) "\nApp SHA-1: $sha1" else ""
+            if (isConfigOrAuthRejection(msg)) {
+                onAuthError(buildFriendlyAuthError(context, step, e))
             } else {
                 onAuthCancelled()
+                onAuthError(
+                    "Sign-in was dismissed at $step" +
+                        (if (msg.isNotBlank()) ": $msg" else " without a reason.") +
+                        "$shaLine\nPackage: ${context.packageName}"
+                )
             }
         } catch (e: NoCredentialException) {
             Log.w(AUTH_TAG, "No Google credentials found: ${e.message}", e)
@@ -197,12 +223,12 @@ fun onGoogleSignInClicked(
             onAuthError("Google Sign-In is unavailable on this device. Update Google Play Services and try again.")
         } catch (e: GetCredentialException) {
             Log.e(AUTH_TAG, "Credential Manager error: ${e.type} - ${e.message}", e)
-            onAuthError(buildFriendlyAuthError(context, e))
+            onAuthError(buildFriendlyAuthError(context, "$step/${e.type}", e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(buildFriendlyAuthError(context, e))
+            Log.e(AUTH_TAG, "Google Sign-In failed at $step", e)
+            onAuthError(buildFriendlyAuthError(context, step, e))
         }
     }
 }

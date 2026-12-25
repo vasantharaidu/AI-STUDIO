@@ -98,9 +98,11 @@ fun GitHubScreen(
     onSelectProjectForPush: (String) -> Unit,
     onImportFileToBuild: (fileName: String, content: String) -> Unit,
     onOpenSettings: () -> Unit,
+    isWorkflowPushing: Boolean = false,
+    onPushWorkflow: (repo: GitHubRepo, branch: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    var modeTab by remember(initialModeTab) { mutableIntStateOf(initialModeTab) } // 0 = Repos, 1 = Push
+    var modeTab by remember(initialModeTab) { mutableIntStateOf(initialModeTab) } // 0 = Repos, 1 = Push, 2 = Secrets
     var inspectingRepo by remember { mutableStateOf(false) }
     var showCreateRepoDialog by remember { mutableStateOf(false) }
 
@@ -200,7 +202,7 @@ fun GitHubScreen(
                 modifier = Modifier.weight(1f),
             )
         } else {
-            // Segmented Switch: Repos / Push
+            // Segmented Switch: Repos / Push / Secrets
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -209,7 +211,7 @@ fun GitHubScreen(
                 SegmentedButton(
                     selected = modeTab == 0,
                     onClick = { modeTab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
                     modifier = Modifier.testTag("github_tab_repos"),
                 ) {
                     Text(stringResource(R.string.github_repos_tab))
@@ -217,14 +219,34 @@ fun GitHubScreen(
                 SegmentedButton(
                     selected = modeTab == 1,
                     onClick = { modeTab = 1; inspectingRepo = false },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
                     modifier = Modifier.testTag("github_tab_push"),
                 ) {
                     Text(stringResource(R.string.github_push_tab))
                 }
+                SegmentedButton(
+                    selected = modeTab == 2,
+                    onClick = { modeTab = 2; inspectingRepo = false },
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                    modifier = Modifier.testTag("github_tab_secrets"),
+                ) {
+                    Text(stringResource(R.string.github_secrets_tab))
+                }
             }
 
-            if (modeTab == 1) {
+            if (modeTab == 2) {
+                GitHubSecretsPanel(
+                    state = state,
+                    isWorkflowPushing = isWorkflowPushing,
+                    onSelectRepo = gitHubViewModel::selectRepository,
+                    onSelectBranch = gitHubViewModel::selectBranch,
+                    onRefreshSecrets = gitHubViewModel::loadRepoSecrets,
+                    onUploadSecret = gitHubViewModel::uploadRepoSecret,
+                    onCommitFile = gitHubViewModel::pushDirectFile,
+                    onPushWorkflow = onPushWorkflow,
+                    modifier = Modifier.weight(1f),
+                )
+            } else if (modeTab == 1) {
                 GitHubPushPanel(
                     state = state,
                     projects = projects,
