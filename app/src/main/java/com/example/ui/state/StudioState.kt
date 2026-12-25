@@ -28,6 +28,13 @@ data class AttachedImage(
     val bitmap: Bitmap,
 )
 
+data class AttachedFile(
+    val id: String,
+    val displayName: String,
+    val sizeBytes: Long,
+    val textContent: String,
+)
+
 data class ChatBubbleItem(
     val id: String,
     val role: String, // "user" or "model"
@@ -58,6 +65,7 @@ data class BuildUiState(
     val messages: List<ChatBubbleItem> = emptyList(),
     val promptDraft: String = "",
     val attachedImages: List<AttachedImage> = emptyList(),
+    val attachedFiles: List<AttachedFile> = emptyList(),
     val isGenerating: Boolean = false,
     val fallbackBanner: String? = null,
     val statusSnackbar: String? = null,
@@ -86,6 +94,7 @@ data class GitHubUiState(
     val isLoadingSecrets: Boolean = false,
     val isUploadingSecret: Boolean = false,
     val isPushingFile: Boolean = false,
+    val isSyncingProject: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
 )

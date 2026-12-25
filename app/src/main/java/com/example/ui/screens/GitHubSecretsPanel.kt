@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -70,7 +71,8 @@ import com.example.ui.theme.AmberThink
 import com.example.ui.theme.EmeraldSync
 import java.nio.charset.StandardCharsets
 
-private const val MAX_PICKED_FILE_BYTES = 512 * 1024
+private const val MAX_PICKED_FILE_BYTES = 25 * 1024 * 1024
+private const val GITHUB_SECRET_MAX_BYTES = 48 * 1024
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -97,6 +99,7 @@ fun GitHubSecretsPanel(
     var customSecretName by remember { mutableStateOf("FIREBASE_APPCHECK_DEBUG_TOKEN") }
     var customSecretValue by remember { mutableStateOf("") }
     var revealCustomValue by remember { mutableStateOf(false) }
+    var repoFilter by remember { mutableStateOf("") }
 
     val appSha1 = remember(context) { getAppSigningSha1(context) }
     val deviceAppCheckToken = remember(context) {
@@ -113,7 +116,7 @@ fun GitHubSecretsPanel(
                 googleServicesJson = text
                 googleServicesWarning = validateGoogleServicesJson(text, context.packageName)
             } else {
-                googleServicesWarning = "Could not read selected file (max 512 KB)."
+                googleServicesWarning = "Could not read selected file (max 25 MB)."
             }
         }
     }
@@ -138,7 +141,7 @@ fun GitHubSecretsPanel(
                     keystoreSourceLabel = "Encoded binary keystore (${bytes.size} bytes)"
                 }
             } else {
-                keystoreSourceLabel = "Could not read keystore file (max 512 KB)."
+                keystoreSourceLabel = "Could not read keystore file (max 25 MB)."
             }
         }
     }
@@ -172,11 +175,24 @@ fun GitHubSecretsPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
+                OutlinedTextField(
+                    value = repoFilter,
+                    onValueChange = { repoFilter = it },
+                    placeholder = { Text("Search ${state.repos.size} repos / apps…") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                val matchingRepos = state.repos.filter {
+                    repoFilter.isBlank() || it.fullName.contains(repoFilter, ignoreCase = true)
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                 ) {
-                    state.repos.take(20).forEach { repo ->
+                    matchingRepos.forEach { repo ->
                         FilterChip(
                             selected = selectedRepo?.fullName == repo.fullName,
                             onClick = { onSelectRepo(repo) },
@@ -339,6 +355,14 @@ fun GitHubSecretsPanel(
                     Text(
                         text = warn,
                         style = MaterialTheme.typography.bodySmall,
+                        color = AmberThink,
+                    )
+                }
+                val fileBytes = googleServicesJson.toByteArray(StandardCharsets.UTF_8).size
+                if (fileBytes > GITHUB_SECRET_MAX_BYTES) {
+                    Text(
+                        text = "Note: File is ${fileBytes / 1024} KB. GitHub Actions Secrets cap at 48 KB, so use Commit File (supports up to 25 MB).",
+                        style = MaterialTheme.typography.labelSmall,
                         color = AmberThink,
                     )
                 }

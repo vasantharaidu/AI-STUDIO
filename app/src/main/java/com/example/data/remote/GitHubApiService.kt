@@ -53,7 +53,8 @@ interface GitHubApiService {
     @GET("user/repos")
     suspend fun listRepositories(
         @Query("sort") sort: String = "updated",
-        @Query("per_page") perPage: Int = 50,
+        @Query("per_page") perPage: Int = 100,
+        @Query("page") page: Int = 1,
         @Query("affiliation") affiliation: String = "owner,collaborator,organization_member",
     ): List<GitHubRepo>
 
@@ -161,6 +162,14 @@ interface GitHubApiService {
         @Path("secret_name") secretName: String,
         @Body request: PutActionsSecretRequest,
     ): Response<Unit>
+
+    @POST("repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches")
+    suspend fun dispatchWorkflow(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Path("workflow_id") workflowId: String,
+        @Body body: Map<String, @JvmSuppressWildcards Any>,
+    ): Response<Unit>
 }
 
 class GitHubRepository {
@@ -225,7 +234,89 @@ class GitHubRepository {
 
     suspend fun listRepositories(token: String): Result<List<GitHubRepo>> = withContext(Dispatchers.IO) {
         try {
-            Result.success(buildService(token).listRepositories())
+            val service = buildService(token)
+            val all = mutableListOf<GitHubRepo>()
+            for (page in 1..3) {
+                val batch = service.listRepositories(perPage = 100, page = page)
+                all.addAll(batch)
+                if (batch.size < 100) break
+            }
+            Result.success(all.distinctBy { it.id })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
+    /**
+     * Fetches key text/source files from a GitHub repo (up to maxFiles) for syncing into a Studio Project.
+     */
+    suspend fun fetchRepoSyncFiles(
+        token: String,
+        owner: String,
+        repo: String,
+        branch: String,
+        maxFiles: Int = 25,
+    ): Result<List<ProjectFile>> = withContext(Dispatchers.IO) {
+        try {
+            val service = buildService(token)
+            val textExtensions = setOf(
+                "kt", "kts", "java", "xml", "json", "md", "yml", "yaml", "properties",
+                "ts", "tsx", "js", "jsx", "css", "html", "py", "go", "rs", "swift",
+                "sql", "sh", "txt", "toml", "rules", "gradle", "env",
+            )
+            val queue = ArrayDeque<String>()
+            queue.add("")
+            val collected = mutableListOf<ProjectFile>()
+            var dirsScanned = 0
+
+            while (queue.isNotEmpty() && collected.size < maxFiles && dirsScanned < 10) {
+                val dirPath = queue.removeFirst()
+                dirsScanned++
+                val entries = try {
+                    if (dirPath.isBlank()) service.getRootContents(owner, repo, branch)
+                    else service.getContentsList(owner, repo, dirPath, branch)
+                } catch (_: HttpException) {
+                    emptyList()
+                }
+                for (item in entries) {
+                    if (collected.size >= maxFiles) break
+                    if (item.type == "dir") {
+                        val skip = item.name.startsWith(".") && item.name != ".github"
+                        if (!skip && item.name !in setOf("build", "node_modules", "dist", "captures", ".gradle")) {
+                            queue.addLast(item.path)
+                        }
+                    } else if (item.type == "file" && item.size in 1..750_000) {
+                        val ext = item.name.substringAfterLast('.', "").lowercase()
+                        val isTextConfig = item.name.startsWith("README") || item.name == "Dockerfile" ||
+                            item.name == ".gitignore" || ext in textExtensions
+                        if (isTextConfig) {
+                            val content = try {
+                                val fileObj = service.getFileContent(owner, repo, item.path, branch)
+                                val raw = fileObj.content?.replace("\n", "") ?: ""
+                                if (fileObj.encoding == "base64" && raw.isNotEmpty()) {
+                                    String(Base64.decode(raw, Base64.DEFAULT), StandardCharsets.UTF_8)
+                                } else {
+                                    raw
+                                }
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (!content.isNullOrBlank()) {
+                                collected.add(
+                                    ProjectFile(
+                                        path = item.path,
+                                        language = ext.ifBlank { "text" },
+                                        content = content.take(790_000),
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Result.success(collected)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -483,6 +574,38 @@ class GitHubRepository {
                     encryptedValue = encryptedValue,
                     keyId = publicKey.keyId,
                 ),
+            )
+            if (!response.isSuccessful) {
+                throw HttpException(response)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
+    suspend fun triggerWorkflowDispatch(
+        token: String,
+        owner: String,
+        repo: String,
+        branch: String,
+        releaseNotes: String,
+        workflowFile: String = "android-release.yml",
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val payload = mapOf(
+                "ref" to branch.ifBlank { "main" },
+                "inputs" to mapOf(
+                    "release_notes" to releaseNotes.take(4000),
+                ),
+            )
+            val response = buildService(token).dispatchWorkflow(
+                owner = owner,
+                repo = repo,
+                workflowId = workflowFile,
+                body = payload,
             )
             if (!response.isSuccessful) {
                 throw HttpException(response)

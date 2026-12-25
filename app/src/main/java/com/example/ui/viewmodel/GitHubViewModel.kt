@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.SecureTokenStore
 import com.example.data.model.GitHubRepo
 import com.example.data.model.ProjectFile
+import com.example.data.model.ProjectStack
+import com.example.data.model.StudioProject
 import com.example.data.remote.GitHubRepository
 import com.example.data.repository.StudioRepository
 import com.example.ui.state.GitHubUiState
@@ -433,6 +435,108 @@ class GitHubViewModel(
                         errorMessage = err.localizedMessage ?: "Failed to commit $normalizedPath.",
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Links a GitHub repository to a Studio Project (creating one if needed)
+     * and pulls up to 25 source/config files into the cloud workspace.
+     */
+    fun syncRepoToProject(
+        repo: GitHubRepo,
+        existingProjects: List<StudioProject>,
+        onSynced: (projectId: String) -> Unit = {},
+    ) {
+        val token = activeToken ?: run {
+            _uiState.update { it.copy(errorMessage = "Connect your GitHub account first.") }
+            return
+        }
+        val branch = if (_uiState.value.selectedRepo?.fullName == repo.fullName) {
+            _uiState.value.selectedBranch.ifBlank { repo.defaultBranch }
+        } else {
+            repo.defaultBranch
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSyncingProject = true,
+                    selectedRepo = repo,
+                    selectedBranch = branch,
+                    errorMessage = null,
+                    infoMessage = "Syncing ${repo.fullName} into Projects…",
+                )
+            }
+            val matchedProject = existingProjects.firstOrNull {
+                it.githubRepoFullName.equals(repo.fullName, ignoreCase = true)
+            }
+            val projectIdResult: Result<String> = if (matchedProject != null) {
+                Result.success(matchedProject.id)
+            } else {
+                val guessedStack = when (repo.language?.lowercase()) {
+                    "kotlin", "java" -> ProjectStack.ANDROID
+                    "typescript", "javascript", "html", "css" -> ProjectStack.WEB
+                    "python", "go", "rust" -> ProjectStack.API
+                    else -> ProjectStack.ANDROID
+                }
+                studioRepository.createProject(
+                    name = repo.name,
+                    description = repo.description?.take(400).orEmpty().ifBlank { "Synced from ${repo.fullName}" },
+                    stack = guessedStack,
+                )
+            }
+
+            projectIdResult.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSyncingProject = false,
+                        errorMessage = err.localizedMessage ?: "Could not create project for ${repo.name}.",
+                    )
+                }
+                return@launch
+            }
+
+            val projectId = projectIdResult.getOrNull() ?: return@launch
+            studioRepository.updateProjectGitHubLink(
+                projectId = projectId,
+                repoFullName = repo.fullName,
+                branch = branch,
+                lastCommitSha = null,
+            )
+
+            gitHubRepository.fetchRepoSyncFiles(
+                token = token,
+                owner = repo.owner.login,
+                repo = repo.name,
+                branch = branch,
+                maxFiles = 25,
+            ).onSuccess { fetchedFiles ->
+                var savedCount = 0
+                for (file in fetchedFiles) {
+                    studioRepository.saveProjectFile(
+                        projectId = projectId,
+                        existingFileId = null,
+                        path = file.path,
+                        language = file.language,
+                        content = file.content,
+                    ).onSuccess { savedCount++ }
+                }
+                _uiState.update {
+                    it.copy(
+                        isSyncingProject = false,
+                        infoMessage = "Synced ${repo.name} ($savedCount file(s)) to Projects!",
+                    )
+                }
+                onSynced(projectId)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSyncingProject = false,
+                        infoMessage = "Linked ${repo.name} to Projects.",
+                        errorMessage = err.localizedMessage ?: "Could not fetch repo files.",
+                    )
+                }
+                onSynced(projectId)
             }
         }
     }

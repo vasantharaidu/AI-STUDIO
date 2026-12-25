@@ -52,7 +52,7 @@ service cloud.firestore {
         data.projectId == projectId &&
         data.path is string && data.path.size() >= 1 && data.path.size() <= 200 &&
         data.language is string && data.language.size() >= 1 && data.language.size() <= 40 &&
-        data.content is string && data.content.size() <= 250000 &&
+        data.content is string && data.content.size() <= 800000 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -85,7 +85,7 @@ service cloud.firestore {
     function isValidTemplate(data, userId) {
       return data.userId == userId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
-        data.category in ['CODING', 'DESIGN', 'DATA', 'WRITING', 'VISION'] &&
+        data.category in ['CODING', 'DESIGN', 'FIREBASE', 'ECOMMERCE', 'AI_AGENTS', 'GAMES', 'DATA', 'AUTOMATION', 'WRITING', 'VISION'] &&
         data.promptText is string && data.promptText.size() >= 1 && data.promptText.size() <= 16000 &&
         data.systemInstruction is string && data.systemInstruction.size() <= 8000 &&
         data.recommendedModel is string && data.recommendedModel.size() >= 1 && data.recommendedModel.size() <= 60 &&

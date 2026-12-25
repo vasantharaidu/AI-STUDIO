@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -49,6 +50,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import com.example.data.model.GeminiModelSpec
 import com.example.data.model.OutputMode
 import com.example.data.model.PromptTemplate
@@ -76,14 +84,30 @@ fun PromptsScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val clipboard = LocalClipboardManager.current
     var selectedCategory by remember { mutableStateOf<TemplateCategory?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
     var editingTemplate by remember { mutableStateOf<PromptTemplate?>(null) }
+    var detailTemplate by remember { mutableStateOf<PromptTemplate?>(null) }
     var showEditor by remember { mutableStateOf(false) }
 
     val customTemplates = (templatesState as? UiDataState.Success)?.data.orEmpty()
-    val allTemplates = remember(customTemplates, selectedCategory) {
-        val combined = customTemplates + StarterCatalog.builtInTemplates
-        if (selectedCategory == null) combined else combined.filter { it.categoryEnum() == selectedCategory }
+    val combinedTemplates = remember(customTemplates) {
+        customTemplates + StarterCatalog.builtInTemplates
+    }
+    val categoryCounts = remember(combinedTemplates) {
+        combinedTemplates.groupingBy { it.categoryEnum() }.eachCount()
+    }
+    val allTemplates = remember(combinedTemplates, selectedCategory, searchQuery) {
+        combinedTemplates.filter { t ->
+            val catOk = selectedCategory == null || t.categoryEnum() == selectedCategory
+            val qOk = searchQuery.isBlank() ||
+                t.title.contains(searchQuery, ignoreCase = true) ||
+                t.promptText.contains(searchQuery, ignoreCase = true) ||
+                t.systemInstruction.contains(searchQuery, ignoreCase = true) ||
+                t.categoryEnum().label.contains(searchQuery, ignoreCase = true)
+            catOk && qOk
+        }
     }
 
     Box(
@@ -105,10 +129,21 @@ fun PromptsScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "${customTemplates.size} saved · ${StarterCatalog.builtInTemplates.size} blueprints",
+                        text = "${customTemplates.size} saved · ${StarterCatalog.builtInTemplates.size} blueprints · ${TemplateCategory.entries.size} categories",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                TextButton(
+                    onClick = {
+                        StarterCatalog.builtInTemplates
+                            .firstOrNull { it.id == "builtin_app_idea_gen" }
+                            ?.let(onOpenTemplateInBuild)
+                    },
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Ideas")
                 }
                 AvatarActionButton(
                     photoUrl = userPhotoUrl,
@@ -116,6 +151,18 @@ fun PromptsScreen(
                     onClick = onOpenSettings,
                 )
             }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search ${combinedTemplates.size} prompts, apps, designs, Firebase…") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            )
 
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -125,14 +172,15 @@ fun PromptsScreen(
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { selectedCategory = null },
-                        label = { Text("All") },
+                        label = { Text("All (${combinedTemplates.size})") },
                     )
                 }
                 items(TemplateCategory.entries) { cat ->
+                    val count = categoryCounts[cat] ?: 0
                     FilterChip(
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                        label = { Text(cat.label) },
+                        label = { Text("${cat.label} ($count)") },
                     )
                 }
             }
@@ -146,6 +194,7 @@ fun PromptsScreen(
                     TemplateCard(
                         template = template,
                         isBuiltIn = isBuiltIn,
+                        onInspect = { detailTemplate = template },
                         onUse = { onOpenTemplateInBuild(template) },
                         onEdit = {
                             editingTemplate = template
@@ -173,6 +222,25 @@ fun PromptsScreen(
         }
     }
 
+    detailTemplate?.let { tpl ->
+        TemplateDetailDialog(
+            template = tpl,
+            onCopy = {
+                clipboard.setText(AnnotatedString(tpl.promptText))
+            },
+            onCustomize = {
+                detailTemplate = null
+                editingTemplate = tpl
+                showEditor = true
+            },
+            onOpenInBuild = {
+                detailTemplate = null
+                onOpenTemplateInBuild(tpl)
+            },
+            onDismiss = { detailTemplate = null },
+        )
+    }
+
     if (showEditor) {
         TemplateEditorDialog(
             initial = editingTemplate,
@@ -194,6 +262,7 @@ fun PromptsScreen(
 private fun TemplateCard(
     template: PromptTemplate,
     isBuiltIn: Boolean,
+    onInspect: () -> Unit,
     onUse: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -202,7 +271,9 @@ private fun TemplateCard(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onInspect),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -223,7 +294,11 @@ private fun TemplateCard(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                if (!isBuiltIn) {
+                if (isBuiltIn) {
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Customize blueprint", modifier = Modifier.size(18.dp))
+                    }
+                } else {
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Outlined.Edit, contentDescription = "Edit template", modifier = Modifier.size(18.dp))
                     }
@@ -259,11 +334,18 @@ private fun TemplateCard(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = GeminiModelSpec.byId(template.recommendedModel).shortBadge,
+                    text = "${GeminiModelSpec.byId(template.recommendedModel).shortBadge} · ${template.outputModeEnum().label}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                TextButton(onClick = onInspect) {
+                    Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Details")
+                }
                 TextButton(onClick = onUse) {
                     Text(stringResource(R.string.prompts_open_in_build))
                     Spacer(Modifier.width(4.dp))
@@ -272,6 +354,91 @@ private fun TemplateCard(
             }
         }
     }
+}
+
+@Composable
+private fun TemplateDetailDialog(
+    template: PromptTemplate,
+    onCopy: () -> Unit,
+    onCustomize: () -> Unit,
+    onOpenInBuild: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var copied by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = template.categoryEnum().label.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(text = template.title, style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = "Model: ${GeminiModelSpec.byId(template.recommendedModel).displayName} · Mode: ${template.outputModeEnum().label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("PROMPT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(template.promptText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                if (template.systemInstruction.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("SYSTEM INSTRUCTION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            Text(template.systemInstruction, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            onCopy()
+                            copied = true
+                        },
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (copied) "Copied!" else "Copy Prompt")
+                    }
+                    TextButton(onClick = onCustomize) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Customize")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onOpenInBuild) {
+                Text("Open in Build Lab")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

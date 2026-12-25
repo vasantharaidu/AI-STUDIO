@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.core.PreferencesStore
 import com.example.core.SecureTokenStore
+import com.example.data.model.AiUpdateExperience
+import com.example.data.model.AiUpdateGenState
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubReleaseAsset
 import com.example.data.model.GitHubRepo
@@ -14,6 +16,7 @@ import com.example.data.model.ProjectFile
 import com.example.data.model.SemVerComparator
 import com.example.data.model.UpdaterStatus
 import com.example.data.model.UpdaterUiState
+import com.example.data.remote.AiUpdateGenerator
 import com.example.data.remote.DownloadProgress
 import com.example.data.remote.GitHubRepository
 import com.example.data.remote.UpdaterRepository
@@ -35,12 +38,14 @@ class UpdaterViewModel(
     private val preferencesStore: PreferencesStore,
     private val updaterRepository: UpdaterRepository,
     private val gitHubRepository: GitHubRepository,
+    private val aiUpdateGenerator: AiUpdateGenerator = AiUpdateGenerator(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(UpdaterUiState())
     val uiState: StateFlow<UpdaterUiState> = _uiState.asStateFlow()
 
     private var downloadJob: Job? = null
+    private var aiGenJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -87,6 +92,85 @@ class UpdaterViewModel(
 
     fun clearBanner() {
         _uiState.update { it.copy(actionBanner = null) }
+    }
+
+    fun openAiUpdateWindow(
+        targetRelease: GitHubRelease? = null,
+        forceRegenerate: Boolean = false,
+    ) {
+        _uiState.update { it.copy(showAiUpdateWindow = true) }
+        val currentState = _uiState.value
+        val shouldGenerate = forceRegenerate ||
+            currentState.aiUpdateState !is AiUpdateGenState.Ready ||
+            (targetRelease != null &&
+                (currentState.aiUpdateState as? AiUpdateGenState.Ready)?.experience?.targetVersion != targetRelease.tagName)
+        if (shouldGenerate) {
+            generateUniqueAiExperience(targetRelease)
+        }
+    }
+
+    fun closeAiUpdateWindow() {
+        _uiState.update { it.copy(showAiUpdateWindow = false) }
+    }
+
+    fun regenerateAiUpdateExperience(targetRelease: GitHubRelease? = null) {
+        generateUniqueAiExperience(targetRelease)
+    }
+
+    private fun generateUniqueAiExperience(targetRelease: GitHubRelease? = null) {
+        aiGenJob?.cancel()
+        val snap = _uiState.value
+        val latestRelease = targetRelease
+            ?: (snap.status as? UpdaterStatus.UpdateAvailable)?.release
+            ?: (snap.status as? UpdaterStatus.Downloading)?.release
+            ?: (snap.status as? UpdaterStatus.ReadyToInstall)?.release
+            ?: snap.releases.firstOrNull()
+
+        val targetVersion = latestRelease?.tagName
+            ?: "v1.0.${BuildConfig.VERSION_CODE + 1}"
+
+        val commitContext = buildString {
+            latestRelease?.body?.takeIf { it.isNotBlank() }?.let {
+                appendLine(it)
+            }
+            if (snap.workflowRuns.isNotEmpty()) {
+                appendLine("Recent CI commits:")
+                snap.workflowRuns.take(5).forEach { run ->
+                    val msg = run.headCommit?.message?.lineSequence()?.firstOrNull()
+                    if (!msg.isNullOrBlank()) {
+                        appendLine("- $msg (${run.conclusion ?: run.status})")
+                    }
+                }
+            }
+        }
+
+        aiGenJob = viewModelScope.launch {
+            _uiState.update { it.copy(aiUpdateState = AiUpdateGenState.Generating) }
+            val result = aiUpdateGenerator.generateUniqueUpdateExperience(
+                repoFullName = snap.repoFullName,
+                installedVersion = BuildConfig.VERSION_NAME,
+                targetVersion = targetVersion,
+                releaseBodyOrCommits = commitContext,
+                avoidCodenames = snap.seenCodenames,
+            )
+            result.onSuccess { exp ->
+                _uiState.update { st ->
+                    val updatedSeen = (st.seenCodenames + exp.codename).distinct().takeLast(20)
+                    st.copy(
+                        aiUpdateState = AiUpdateGenState.Ready(exp),
+                        seenCodenames = updatedSeen,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        aiUpdateState = AiUpdateGenState.Error(
+                            err.localizedMessage ?: "Failed to generate unique AI update experience."
+                        )
+                    )
+                }
+            }
+        }
     }
 
     fun checkForUpdates(repoOverride: String? = null) {
@@ -144,6 +228,9 @@ class UpdaterViewModel(
             }
             return
         }
+        // Automatically open the dedicated AI Update Window with a unique experience for this release
+        openAiUpdateWindow(targetRelease = release, forceRegenerate = true)
+
         downloadJob?.cancel()
         val token = tokenStore.getGitHubToken(userId)
         downloadJob = viewModelScope.launch {
@@ -249,6 +336,105 @@ class UpdaterViewModel(
                         isWorkflowPushing = false,
                         actionBanner = err.localizedMessage ?: "Could not push workflow file.",
                     )
+                }
+            }
+        }
+    }
+
+    /**
+     * Pushes a fresh auto-update build directly to GitHub Actions with optional AI-generated release notes,
+     * and opens the separate animated AI update window.
+     */
+    fun pushAutoUpdate(
+        repo: GitHubRepo,
+        branch: String,
+        aiExperience: AiUpdateExperience? = null,
+    ) {
+        val token = tokenStore.getGitHubToken(userId) ?: run {
+            _uiState.update { it.copy(actionBanner = "Connect your GitHub account first in the GitHub tab.") }
+            return
+        }
+        val targetBranch = branch.ifBlank { repo.defaultBranch }
+        val notes = aiExperience?.let { exp ->
+            buildString {
+                appendLine("### ${exp.codename} — ${exp.headline}")
+                appendLine()
+                if (exp.releaseNotesMarkdown.isNotBlank()) {
+                    appendLine(exp.releaseNotesMarkdown)
+                } else {
+                    appendLine(exp.storySummary)
+                    if (exp.highlights.isNotEmpty()) {
+                        appendLine()
+                        exp.highlights.forEach { appendLine("- $it") }
+                    }
+                }
+                appendLine()
+                appendLine("_AI Update Seed: `${exp.seedId}`_")
+            }
+        }.orEmpty()
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isAutoUpdateDispatching = true,
+                    repoFullName = repo.fullName,
+                    showAiUpdateWindow = true,
+                    actionBanner = null,
+                )
+            }
+            if (aiExperience == null) {
+                generateUniqueAiExperience()
+            }
+
+            // First trigger workflow_dispatch directly; if workflow doesn't exist yet (404), push workflow YAML first!
+            val dispatchResult = gitHubRepository.triggerWorkflowDispatch(
+                token = token,
+                owner = repo.owner.login,
+                repo = repo.name,
+                branch = targetBranch,
+                releaseNotes = notes,
+            )
+
+            if (dispatchResult.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        isAutoUpdateDispatching = false,
+                        actionBanner = "Auto-update build triggered on ${repo.fullName} ($targetBranch)! Watch CI progress below.",
+                    )
+                }
+                preferencesStore.setUpdateRepoFullName(repo.fullName)
+                checkForUpdates(repo.fullName)
+            } else {
+                // Fallback: push workflow file first so push triggers the build automatically
+                val workflowFile = ProjectFile(
+                    id = "wf",
+                    path = ".github/workflows/android-release.yml",
+                    language = "yaml",
+                    content = AUTO_RELEASE_WORKFLOW_YAML,
+                )
+                gitHubRepository.pushFiles(
+                    token = token,
+                    repo = repo,
+                    branch = targetBranch,
+                    commitMessage = "ci: auto-update build (${aiExperience?.codename ?: "Studio Mobile"})",
+                    files = listOf(workflowFile),
+                ).onSuccess { res ->
+                    _uiState.update {
+                        it.copy(
+                            isAutoUpdateDispatching = false,
+                            actionBanner = "Auto-update workflow pushed & build started (${res.commitSha.take(7)})!",
+                        )
+                    }
+                    preferencesStore.setUpdateRepoFullName(repo.fullName)
+                    checkForUpdates(repo.fullName)
+                }.onFailure { err ->
+                    val origErr = dispatchResult.exceptionOrNull()?.localizedMessage
+                    _uiState.update {
+                        it.copy(
+                            isAutoUpdateDispatching = false,
+                            actionBanner = origErr ?: err.localizedMessage ?: "Failed to push auto-update.",
+                        )
+                    }
                 }
             }
         }

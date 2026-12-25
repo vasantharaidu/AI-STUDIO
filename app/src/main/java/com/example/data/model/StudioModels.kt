@@ -20,9 +20,14 @@ enum class OutputMode(val label: String) {
 }
 
 enum class TemplateCategory(val label: String) {
-    CODING("Coding"),
+    CODING("Apps & Code"),
     DESIGN("UI & Design"),
+    FIREBASE("Firebase"),
+    ECOMMERCE("Commerce"),
+    AI_AGENTS("AI & Agents"),
+    GAMES("Games"),
     DATA("JSON & Data"),
+    AUTOMATION("CI/CD"),
     WRITING("Docs & Copy"),
     VISION("Vision"),
 }

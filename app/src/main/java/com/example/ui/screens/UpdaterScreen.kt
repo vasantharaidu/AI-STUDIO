@@ -42,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoMode
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
@@ -120,6 +121,9 @@ fun UpdaterScreen(
 ) {
     val context = LocalContext.current
     var repoDraft by remember(state.repoFullName) { mutableStateOf(state.repoFullName) }
+    val matchingRepo = remember(connectedRepos, repoDraft) {
+        connectedRepos.firstOrNull { it.fullName.equals(repoDraft.trim(), ignoreCase = true) }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 32.dp),
@@ -145,6 +149,14 @@ fun UpdaterScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                TextButton(
+                    onClick = { viewModel.openAiUpdateWindow(forceRegenerate = true) },
+                    modifier = Modifier.testTag("open_ai_update_window_button"),
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("AI View")
                 }
                 AvatarActionButton(
                     photoUrl = userPhotoUrl,
@@ -293,28 +305,68 @@ fun UpdaterScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Check Now")
                         }
-                        if (isGitHubConnected) {
-                            val matchingRepo = connectedRepos.firstOrNull {
-                                it.fullName.equals(repoDraft.trim(), ignoreCase = true)
-                            }
-                            if (matchingRepo != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.pushAutoReleaseWorkflow(matchingRepo, matchingRepo.defaultBranch)
-                                    },
-                                    enabled = !state.isWorkflowPushing,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("push_workflow_button"),
-                                ) {
-                                    if (state.isWorkflowPushing) {
-                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                    } else {
-                                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Add CI")
-                                    }
+                        if (isGitHubConnected && matchingRepo != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.pushAutoReleaseWorkflow(matchingRepo, matchingRepo.defaultBranch)
+                                },
+                                enabled = !state.isWorkflowPushing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("push_workflow_button"),
+                            ) {
+                                if (state.isWorkflowPushing) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                } else {
+                                    Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add CI")
                                 }
                             }
+                        }
+                    }
+
+                    // Direct Push Auto-Update + Separate Unique AI Update Window trigger
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Button(
+                            onClick = {
+                                val target = matchingRepo
+                                if (target != null) {
+                                    viewModel.pushAutoUpdate(target, target.defaultBranch)
+                                } else {
+                                    viewModel.openAiUpdateWindow(forceRegenerate = true)
+                                }
+                            },
+                            enabled = !state.isAutoUpdateDispatching,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("push_auto_update_button"),
+                        ) {
+                            if (state.isAutoUpdateDispatching) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Pushing…")
+                            } else {
+                                Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (matchingRepo != null) "Push Auto-Update" else "Preview AI Update")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.openAiUpdateWindow(forceRegenerate = true) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("ai_update_studio_button"),
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("AI Window")
                         }
                     }
 
@@ -422,6 +474,19 @@ fun UpdaterScreen(
                 )
             }
         }
+    }
+
+    if (state.showAiUpdateWindow) {
+        AiUpdateExperienceDialog(
+            state = state,
+            matchingRepo = matchingRepo,
+            onRegenerate = { viewModel.regenerateAiUpdateExperience() },
+            onPushAutoUpdate = { repo, exp ->
+                viewModel.pushAutoUpdate(repo, repo.defaultBranch, exp)
+            },
+            onInstall = { path -> viewModel.installDownloadedApk(context, path) },
+            onDismiss = viewModel::closeAiUpdateWindow,
+        )
     }
 }
 

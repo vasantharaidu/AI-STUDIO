@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,9 +84,17 @@ fun GitHubPushPanel(
         )
     }
 
+    var repoFilter by remember { mutableStateOf("") }
+
     LaunchedEffect(activeProject?.id) {
         if (activeProject != null && activeProject.id != selectedProjectId) {
             onSelectProject(activeProject.id)
+        }
+        val linkedRepo = activeProject?.githubRepoFullName
+        if (!linkedRepo.isNullOrBlank() && state.selectedRepo?.fullName != linkedRepo) {
+            state.repos.firstOrNull { it.fullName.equals(linkedRepo, ignoreCase = true) }?.let { match ->
+                onSelectRepo(match)
+            }
         }
     }
 
@@ -139,16 +148,37 @@ fun GitHubPushPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                ) {
-                    state.repos.take(20).forEach { repo ->
-                        FilterChip(
-                            selected = state.selectedRepo?.fullName == repo.fullName,
-                            onClick = { onSelectRepo(repo) },
-                            label = { Text(repo.name, maxLines = 1) },
-                        )
+                OutlinedTextField(
+                    value = repoFilter,
+                    onValueChange = { repoFilter = it },
+                    placeholder = { Text("Search ${state.repos.size} repos / apps…") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                val matchingRepos = state.repos.filter {
+                    repoFilter.isBlank() || it.fullName.contains(repoFilter, ignoreCase = true)
+                }
+                if (matchingRepos.isEmpty()) {
+                    Text(
+                        text = "No repositories match \"$repoFilter\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        matchingRepos.forEach { repo ->
+                            FilterChip(
+                                selected = state.selectedRepo?.fullName == repo.fullName,
+                                onClick = { onSelectRepo(repo) },
+                                label = { Text(repo.name, maxLines = 1) },
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(6.dp))

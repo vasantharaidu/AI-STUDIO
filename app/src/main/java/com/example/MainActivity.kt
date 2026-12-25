@@ -36,6 +36,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +73,7 @@ import com.example.data.remote.GeminiRepository
 import com.example.data.remote.GitHubRepository
 import com.example.data.remote.UpdaterRepository
 import com.example.data.repository.StudioRepository
+import com.example.ui.components.ConnectingExperienceOverlay
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BuildScreen
 import com.example.ui.screens.GitHubScreen
@@ -84,6 +91,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -114,6 +122,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class RootStage { CONNECTING, AUTH, SHELL }
+
 @Composable
 private fun StudioRoot(
     prefsStore: PreferencesStore,
@@ -124,6 +134,8 @@ private fun StudioRoot(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var isBootstrapping by remember { mutableStateOf(true) }
+    var isHandingOff by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -139,27 +151,76 @@ private fun StudioRoot(
                 context = context,
                 credentialManager = credentialManager,
                 scope = scope,
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-                onUnauthenticated = { /* Stay on AuthScreen with visible button */ },
+                onAuthSuccess = {
+                    currentUser = Firebase.auth.currentUser
+                    scope.launch {
+                        isHandingOff = true
+                        delay(800L)
+                        isHandingOff = false
+                    }
+                    isBootstrapping = false
+                },
+                onUnauthenticated = {
+                    isBootstrapping = false
+                },
             )
+        } else {
+            // Brief polished connecting reveal when launching straight into an active session
+            delay(950L)
+            isBootstrapping = false
         }
     }
 
-    val signedInUser = currentUser
-    if (signedInUser == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        key(signedInUser.uid) {
-            StudioShell(
-                user = signedInUser,
-                prefsStore = prefsStore,
-                themeMode = themeMode,
-                onSignOut = {
-                    signOutUser(credentialManager, scope) {
-                        currentUser = null
+    val stage = when {
+        isBootstrapping || isHandingOff -> RootStage.CONNECTING
+        currentUser == null -> RootStage.AUTH
+        else -> RootStage.SHELL
+    }
+
+    AnimatedContent(
+        targetState = stage,
+        transitionSpec = {
+            (fadeIn(tween(340)) + scaleIn(initialScale = 0.97f, animationSpec = tween(340)))
+                .togetherWith(fadeOut(tween(240)))
+        },
+        label = "root_stage_transition",
+    ) { targetStage ->
+        when (targetStage) {
+            RootStage.CONNECTING -> ConnectingExperienceOverlay(
+                title = if (isHandingOff) "Workspace Ready" else "Connecting Studio",
+                subtitle = if (isHandingOff) {
+                    "Opening your cloud projects, blueprints & GitHub links"
+                } else {
+                    "Syncing your AI workspace, cloud projects & GitHub"
+                },
+            )
+            RootStage.AUTH -> AuthScreen(
+                onAuthSuccess = {
+                    currentUser = Firebase.auth.currentUser
+                    scope.launch {
+                        isHandingOff = true
+                        delay(900L)
+                        isHandingOff = false
                     }
                 },
             )
+            RootStage.SHELL -> {
+                val signedInUser = currentUser
+                if (signedInUser != null) {
+                    key(signedInUser.uid) {
+                        StudioShell(
+                            user = signedInUser,
+                            prefsStore = prefsStore,
+                            themeMode = themeMode,
+                            onSignOut = {
+                                signOutUser(credentialManager, scope) {
+                                    currentUser = null
+                                }
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -382,6 +443,10 @@ private fun StudioShell(
                             onOpenGitHubPush = { projectId ->
                                 studioViewModel.selectProject(projectId)
                                 gitHubInitialSubTab = 1
+                                activeTab = StudioTab.GITHUB
+                            },
+                            onOpenGitHubRepos = {
+                                gitHubInitialSubTab = 0
                                 activeTab = StudioTab.GITHUB
                             },
                             onOpenSettings = { showSettings = true },

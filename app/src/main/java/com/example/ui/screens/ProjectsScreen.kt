@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +82,7 @@ fun ProjectsScreen(
     onDeleteFile: (projectId: String, fileId: String) -> Unit,
     onSendFileToBuild: (fileName: String, content: String) -> Unit,
     onOpenGitHubPush: (projectId: String) -> Unit,
+    onOpenGitHubRepos: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onCopyFeedback: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -133,6 +135,14 @@ fun ProjectsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                TextButton(
+                    onClick = onOpenGitHubRepos,
+                    modifier = Modifier.testTag("projects_sync_github_button"),
+                ) {
+                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("GitHub")
                 }
                 AvatarActionButton(
                     photoUrl = userPhotoUrl,

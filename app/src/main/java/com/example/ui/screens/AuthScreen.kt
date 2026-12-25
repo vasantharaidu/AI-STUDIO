@@ -1,6 +1,20 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,8 +56,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -59,6 +77,9 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.getAppSigningSha1
 import com.example.core.onGoogleSignInClicked
+import com.example.ui.components.OrbitPulseBadge
+import com.example.ui.theme.CyanSpark
+import com.example.ui.theme.IndigoPrism
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,6 +96,17 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var shaCopied by remember { mutableStateOf(false) }
     val appSha1 = remember(context) { getAppSigningSha1(context) }
+
+    val logoInfinite = rememberInfiniteTransition(label = "auth_logo_ring")
+    val ringRotation by logoInfinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "ring_rotation",
+    )
 
     val heroPreview = if (LocalInspectionMode.current) {
         painterResource(R.drawable.studio_hero_banner_1798148186129)
@@ -125,20 +157,38 @@ fun AuthScreen(
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top Brand Mark
+            // Top Brand Mark with animated connecting ring
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(
-                    model = R.drawable.studio_mobile_icon_1798148183720,
-                    contentDescription = "Studio Mobile icon",
-                    placeholder = logoPreview,
-                    error = logoPreview,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val pad = 2.dp.toPx()
+                        val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
+                        drawArc(
+                            color = (if (isLoading) CyanSpark else IndigoPrism).copy(alpha = if (isLoading) 0.85f else 0.3f),
+                            startAngle = ringRotation,
+                            sweepAngle = if (isLoading) 120f else 65f,
+                            useCenter = false,
+                            topLeft = Offset(pad, pad),
+                            size = arcSize,
+                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                        )
+                    }
+                    AsyncImage(
+                        model = R.drawable.studio_mobile_icon_1798148183720,
+                        contentDescription = "Studio Mobile icon",
+                        placeholder = logoPreview,
+                        error = logoPreview,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
                 Spacer(Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
@@ -149,6 +199,9 @@ fun AuthScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                }
+                AnimatedVisibility(visible = isLoading, enter = fadeIn(), exit = fadeOut()) {
+                    OrbitPulseBadge(label = "Linking", accent = CyanSpark)
                 }
             }
 
@@ -170,9 +223,20 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FeaturePill(Icons.Outlined.AutoAwesome, "Gemini Models")
-                    FeaturePill(Icons.Outlined.DataObject, "JSON Schema")
-                    FeaturePill(Icons.Outlined.Code, "GitHub Push")
-                    FeaturePill(Icons.Outlined.CloudSync, "Cloud Sync")
+                    FeaturePill(Icons.Outlined.DataObject, "110+ Blueprints")
+                    FeaturePill(Icons.Outlined.Code, "GitHub Sync")
+                    FeaturePill(Icons.Outlined.CloudSync, "AI Updates")
+                }
+
+                AnimatedVisibility(
+                    visible = isLoading,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    OrbitPulseBadge(
+                        label = "Connecting Google account & securing session…",
+                        accent = CyanSpark,
+                    )
                 }
 
                 if (errorMessage != null) {
@@ -244,17 +308,32 @@ fun AuthScreen(
                         .height(54.dp)
                         .testTag("google_sign_in_button"),
                 ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.auth_sign_in_google),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                    AnimatedContent(
+                        targetState = isLoading,
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "auth_cta_state",
+                    ) { busy ->
+                        if (busy) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = "Connecting…",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = stringResource(R.string.auth_sign_in_google),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
                     }
                 }
 

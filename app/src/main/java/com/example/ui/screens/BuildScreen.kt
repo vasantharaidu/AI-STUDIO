@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,17 +32,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -104,12 +111,21 @@ fun BuildScreen(
     var showRunSettingsSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var pendingCodeBlock by remember { mutableStateOf<ExtractedCodeBlock?>(null) }
+    var pendingSaveAllBlocks by remember { mutableStateOf<List<ExtractedCodeBlock>?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             viewModel.attachImageUri(context, uri)
+        }
+    }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.attachFileUri(context, uri)
         }
     }
 
@@ -273,13 +289,14 @@ fun BuildScreen(
         ) {
             if (state.messages.isEmpty()) {
                 Column(
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = Arrangement.Top,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 560.dp)
+                        .widthIn(max = 580.dp)
                         .align(Alignment.Center)
-                        .padding(horizontal = 20.dp),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -359,6 +376,7 @@ fun BuildScreen(
                                 viewModel.showMessage("Code copied")
                             },
                             onSaveCode = { block -> pendingCodeBlock = block },
+                            onSaveAllCode = { blocks -> pendingSaveAllBlocks = blocks },
                             onRetry = { viewModel.retryLastPrompt() },
                         )
                     }
@@ -414,6 +432,38 @@ fun BuildScreen(
                     }
                 }
 
+                if (state.attachedFiles.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) {
+                        items(state.attachedFiles, key = { it.id }) { file ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                ) {
+                                    Icon(Icons.Outlined.AttachFile, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "${file.displayName} · ${formatSizeShort(file.sizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 180.dp),
+                                    )
+                                    IconButton(onClick = { viewModel.removeAttachedFile(file.id) }) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "Remove file", modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.Bottom,
                     modifier = Modifier.fillMaxWidth(),
@@ -430,6 +480,19 @@ fun BuildScreen(
                         Icon(
                             imageVector = Icons.Outlined.Image,
                             contentDescription = stringResource(R.string.build_attach_image),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            filePickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        enabled = !state.isGenerating,
+                        modifier = Modifier.testTag("attach_file_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = "Attach file (up to 25 MB)",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -471,7 +534,9 @@ fun BuildScreen(
                             Icon(Icons.Outlined.Stop, contentDescription = stringResource(R.string.build_stop))
                         }
                     } else {
-                        val canSend = state.promptDraft.isNotBlank() || state.attachedImages.isNotEmpty()
+                        val canSend = state.promptDraft.isNotBlank() ||
+                            state.attachedImages.isNotEmpty() ||
+                            state.attachedFiles.isNotEmpty()
                         IconButton(
                             onClick = { viewModel.sendPrompt() },
                             enabled = canSend,
@@ -537,6 +602,23 @@ fun BuildScreen(
             onDismiss = { pendingCodeBlock = null },
         )
     }
+    pendingSaveAllBlocks?.let { blocks ->
+        SaveAllBlocksDialog(
+            blocks = blocks,
+            projects = projects,
+            onSaveToExisting = { projId ->
+                viewModel.saveAllCodeBlocks(projId, blocks)
+                pendingSaveAllBlocks = null
+            },
+            onCreateAndSave = { projName ->
+                viewModel.createProject(projName, "Generated in Studio Mobile", ProjectStack.ANDROID) { newId ->
+                    viewModel.saveAllCodeBlocks(newId, blocks)
+                }
+                pendingSaveAllBlocks = null
+            },
+            onDismiss = { pendingSaveAllBlocks = null },
+        )
+    }
 }
 
 @Composable
@@ -545,6 +627,7 @@ private fun ChatBubbleCard(
     onCopyAll: () -> Unit,
     onCopyCode: (String) -> Unit,
     onSaveCode: (ExtractedCodeBlock) -> Unit,
+    onSaveAllCode: (List<ExtractedCodeBlock>) -> Unit,
     onRetry: () -> Unit,
 ) {
     val isUser = bubble.role == "user"
@@ -658,12 +741,22 @@ private fun ChatBubbleCard(
                             onSaveCode = onSaveCode,
                         )
                         if (!bubble.isStreaming) {
+                            val codeBlocks = remember(bubble.text) { StarterCatalog.extractCodeBlocks(bubble.text) }
                             Row(
                                 horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 6.dp),
                             ) {
+                                if (codeBlocks.size >= 2) {
+                                    TextButton(onClick = { onSaveAllCode(codeBlocks) }) {
+                                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Save All (${codeBlocks.size} files)")
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                }
                                 IconButton(onClick = onCopyAll) {
                                     Icon(
                                         imageVector = Icons.Outlined.ContentCopy,
@@ -679,4 +772,88 @@ private fun ChatBubbleCard(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SaveAllBlocksDialog(
+    blocks: List<ExtractedCodeBlock>,
+    projects: List<StudioProject>,
+    onSaveToExisting: (String) -> Unit,
+    onCreateAndSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selectedProjId by remember(projects) { mutableStateOf(projects.firstOrNull()?.id) }
+    var newProjectName by remember { mutableStateOf("") }
+    var createNew by remember(projects) { mutableStateOf(projects.isEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save ${blocks.size} Generated Files") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = blocks.joinToString(", ") { it.suggestedPath },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (projects.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = !createNew,
+                            onClick = { createNew = false },
+                            label = { Text("Existing Project") },
+                        )
+                        FilterChip(
+                            selected = createNew,
+                            onClick = { createNew = true },
+                            label = { Text("New Project") },
+                        )
+                    }
+                }
+                if (createNew) {
+                    OutlinedTextField(
+                        value = newProjectName,
+                        onValueChange = { newProjectName = it },
+                        label = { Text("New project name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        projects.forEach { p ->
+                            FilterChip(
+                                selected = selectedProjId == p.id,
+                                onClick = { selectedProjId = p.id },
+                                label = { Text(p.name, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (createNew) {
+                        onCreateAndSave(newProjectName.trim().ifBlank { "AI App" })
+                    } else {
+                        selectedProjId?.let(onSaveToExisting)
+                    }
+                },
+                enabled = if (createNew) newProjectName.isNotBlank() else selectedProjId != null,
+            ) {
+                Text("Save All")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private fun formatSizeShort(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024f * 1024f))
+    bytes >= 1024L -> "${bytes / 1024L} KB"
+    else -> "$bytes B"
 }

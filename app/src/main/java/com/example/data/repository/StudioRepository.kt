@@ -187,7 +187,7 @@ class StudioRepository(private val db: FirebaseFirestore) {
             val cleanPath = path.trim().trimStart('/').take(200)
             require(cleanPath.isNotEmpty()) { "File path is required." }
             val cleanLang = language.trim().ifBlank { "text" }.take(40)
-            val cleanContent = content.take(250_000)
+            val cleanContent = content.take(800_000)
 
             val projRef = db.collection("users").document(uid).collection("projects").document(projectId)
             val filesCol = projRef.collection("files")
@@ -376,7 +376,7 @@ class StudioRepository(private val db: FirebaseFirestore) {
             for (doc in existingSnap.documents) {
                 batch.delete(doc.reference)
             }
-            for (msg in messages.takeLast(120)) {
+            for (msg in messages.takeLast(200)) {
                 val msgRef = msgCol.document()
                 val msgMap = mapOf(
                     "userId" to uid,

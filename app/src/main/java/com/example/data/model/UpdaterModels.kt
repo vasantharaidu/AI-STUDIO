@@ -74,6 +74,46 @@ sealed interface UpdaterStatus {
     data class Error(val message: String) : UpdaterStatus
 }
 
+enum class UpdateMoodTheme {
+    AURORA,
+    COSMIC,
+    CIRCUIT,
+    EMBER,
+    PRISM,
+    OCEAN,
+}
+
+enum class UpdateVisualStyle {
+    ORBITAL,
+    WAVEFORM,
+    CONSTELLATION,
+    PRISM_SHARDS,
+}
+
+data class AiUpdateExperience(
+    val seedId: String,
+    val generatedAtMs: Long,
+    val targetVersion: String,
+    val codename: String,
+    val headline: String,
+    val moodTheme: UpdateMoodTheme,
+    val visualStyle: UpdateVisualStyle,
+    val accentHex: String,
+    val secondaryHex: String,
+    val storySummary: String,
+    val highlights: List<String>,
+    val releaseNotesMarkdown: String,
+    val proTip: String,
+    val modelUsed: String,
+)
+
+sealed interface AiUpdateGenState {
+    data object Idle : AiUpdateGenState
+    data object Generating : AiUpdateGenState
+    data class Ready(val experience: AiUpdateExperience) : AiUpdateGenState
+    data class Error(val message: String) : AiUpdateGenState
+}
+
 data class UpdaterUiState(
     val status: UpdaterStatus = UpdaterStatus.Idle,
     val repoFullName: String = "",
@@ -83,6 +123,10 @@ data class UpdaterUiState(
     val releases: List<GitHubRelease> = emptyList(),
     val workflowRuns: List<GitHubWorkflowRun> = emptyList(),
     val isWorkflowPushing: Boolean = false,
+    val isAutoUpdateDispatching: Boolean = false,
+    val showAiUpdateWindow: Boolean = false,
+    val aiUpdateState: AiUpdateGenState = AiUpdateGenState.Idle,
+    val seenCodenames: List<String> = emptyList(),
     val actionBanner: String? = null,
 )
 

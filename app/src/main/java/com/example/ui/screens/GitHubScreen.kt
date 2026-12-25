@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -272,17 +273,22 @@ fun GitHubScreen(
                     onSelectBranch = gitHubViewModel::selectBranch,
                     onOpenDir = { path -> gitHubViewModel.browseDirectory(state.selectedRepo, path) },
                     onOpenFile = gitHubViewModel::previewFile,
+                    onSyncToProjects = { gitHubViewModel.syncRepoToProject(state.selectedRepo, projects) },
                     onSendToBuild = onImportFileToBuild,
                     modifier = Modifier.weight(1f),
                 )
             } else {
                 ReposListView(
                     state = state,
+                    linkedRepoNames = projects.mapNotNull { it.githubRepoFullName?.lowercase() }.toSet(),
                     onQueryChange = gitHubViewModel::updateRepoQuery,
                     onNewRepo = { showCreateRepoDialog = true },
                     onOpenRepo = { repo ->
                         gitHubViewModel.selectRepository(repo)
                         inspectingRepo = true
+                    },
+                    onSyncRepo = { repo ->
+                        gitHubViewModel.syncRepoToProject(repo, projects)
                     },
                     onPushToRepo = { repo ->
                         gitHubViewModel.selectRepository(repo)
@@ -427,9 +433,11 @@ private fun GitHubConnectCard(
 @Composable
 private fun ReposListView(
     state: GitHubUiState,
+    linkedRepoNames: Set<String>,
     onQueryChange: (String) -> Unit,
     onNewRepo: () -> Unit,
     onOpenRepo: (GitHubRepo) -> Unit,
+    onSyncRepo: (GitHubRepo) -> Unit,
     onPushToRepo: (GitHubRepo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -508,10 +516,14 @@ private fun ReposListView(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(filtered, key = { it.id }) { repo ->
+                    val isLinked = repo.fullName.lowercase() in linkedRepoNames
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isLinked) EmeraldSync.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenRepo(repo) },
@@ -533,11 +545,22 @@ private fun ReposListView(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(onClick = { onPushToRepo(repo) }) {
-                                    Text("Push here")
+                                if (isLinked) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = EmeraldSync.copy(alpha = 0.16f),
+                                    ) {
+                                        Text(
+                                            text = "Linked",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldSync,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
                                 }
                             }
                             if (!repo.description.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = repo.description,
                                     style = MaterialTheme.typography.bodySmall,
@@ -565,6 +588,28 @@ private fun ReposListView(
                                     Text(repo.stargazersCount.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onSyncRepo(repo) },
+                                    enabled = !state.isSyncingProject,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isLinked) "Re-Sync" else "Sync to Projects", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                TextButton(
+                                    onClick = { onPushToRepo(repo) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Select & Push", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }
@@ -581,6 +626,7 @@ private fun RepoBrowserView(
     onSelectBranch: (String) -> Unit,
     onOpenDir: (String) -> Unit,
     onOpenFile: (String) -> Unit,
+    onSyncToProjects: () -> Unit,
     onSendToBuild: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -607,6 +653,15 @@ private fun RepoBrowserView(
             if (state.previewFilePath != null && state.previewFileContent != null) {
                 TextButton(onClick = { onSendToBuild(state.previewFilePath, state.previewFileContent) }) {
                     Text("Ask AI")
+                }
+            } else {
+                TextButton(
+                    onClick = onSyncToProjects,
+                    enabled = !state.isSyncingProject,
+                ) {
+                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (state.isSyncingProject) "Syncing…" else "Sync")
                 }
             }
         }

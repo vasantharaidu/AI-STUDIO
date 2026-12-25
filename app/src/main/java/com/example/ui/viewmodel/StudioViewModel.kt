@@ -2,10 +2,12 @@ package com.example.ui.viewmodel
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.PreferencesStore
+import com.example.data.model.ExtractedCodeBlock
 import com.example.data.model.GeminiModelSpec
 import com.example.data.model.JsonSchemaField
 import com.example.data.model.OutputMode
@@ -24,13 +26,17 @@ import com.example.data.remote.GeminiRepository
 import com.example.data.remote.GenerationParams
 import com.example.data.remote.StreamChunkEvent
 import com.example.data.repository.StudioRepository
+import com.example.ui.state.AttachedFile
 import com.example.ui.state.AttachedImage
 import com.example.ui.state.BuildUiState
 import com.example.ui.state.ChatBubbleItem
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
+import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -224,6 +230,72 @@ class StudioViewModel(
         }
     }
 
+    fun attachFileUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            val maxBytes = 25L * 1024L * 1024L
+            val result = withContext(Dispatchers.IO) {
+                var displayName = "attachment.txt"
+                var sizeBytes = 0L
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) displayName = cursor.getString(nameIdx)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+                    }
+                }
+                if (sizeBytes > maxBytes) {
+                    return@withContext Result.failure<AttachedFile>(IllegalArgumentException("File exceeds 25 MB limit."))
+                }
+                val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = stream.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            return@withContext Result.failure<AttachedFile>(IllegalArgumentException("File exceeds 25 MB limit."))
+                        }
+                        if (out.size() < 200_000) {
+                            val toWrite = minOf(read, 200_000 - out.size())
+                            out.write(buf, 0, toWrite)
+                        }
+                    }
+                    sizeBytes = maxOf(sizeBytes, total)
+                    out.toByteArray()
+                } ?: return@withContext Result.failure<AttachedFile>(IllegalStateException("Could not read selected file."))
+
+                val textPreview = String(bytes, StandardCharsets.UTF_8)
+                Result.success(
+                    AttachedFile(
+                        id = UUID.randomUUID().toString(),
+                        displayName = displayName,
+                        sizeBytes = sizeBytes,
+                        textContent = textPreview,
+                    )
+                )
+            }
+            result.onSuccess { file ->
+                _buildState.update { cur ->
+                    cur.copy(
+                        attachedFiles = cur.attachedFiles + file,
+                        statusSnackbar = "Attached ${file.displayName}",
+                    )
+                }
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not attach file.")
+            }
+        }
+    }
+
+    fun removeAttachedFile(id: String) {
+        _buildState.update { current ->
+            current.copy(attachedFiles = current.attachedFiles.filterNot { it.id == id })
+        }
+    }
+
     fun removeAttachedImage(id: String) {
         _buildState.update { current ->
             current.copy(attachedImages = current.attachedImages.filterNot { it.id == id })
@@ -240,6 +312,7 @@ class StudioViewModel(
                 messages = emptyList(),
                 promptDraft = "",
                 attachedImages = emptyList(),
+                attachedFiles = emptyList(),
                 isGenerating = false,
                 fallbackBanner = null,
             )
@@ -250,9 +323,26 @@ class StudioViewModel(
         val state = _buildState.value
         if (state.isGenerating) return
 
-        val promptText = (overridePrompt ?: state.promptDraft).trim()
+        val basePrompt = (overridePrompt ?: state.promptDraft).trim()
         val images = state.attachedImages
-        if (promptText.isEmpty() && images.isEmpty()) return
+        val files = state.attachedFiles
+        if (basePrompt.isEmpty() && images.isEmpty() && files.isEmpty()) return
+
+        val filesContext = if (files.isNotEmpty() && overridePrompt == null) {
+            files.joinToString("\n\n") { f ->
+                val clipped = f.textContent.take(60_000)
+                "--- Attached file: ${f.displayName} (${f.sizeBytes} bytes) ---\n```\n$clipped\n```"
+            }
+        } else {
+            ""
+        }
+        val promptText = buildString {
+            if (basePrompt.isNotEmpty()) append(basePrompt)
+            if (filesContext.isNotEmpty()) {
+                if (isNotEmpty()) append("\n\n")
+                append(filesContext)
+            }
+        }
 
         val historyTurns = state.messages
             .filter { !it.isError && it.text.isNotBlank() }
@@ -286,6 +376,7 @@ class StudioViewModel(
                 messages = current.messages + userBubble + placeholderBubble,
                 promptDraft = if (overridePrompt == null) "" else current.promptDraft,
                 attachedImages = emptyList(),
+                attachedFiles = emptyList(),
                 isGenerating = true,
                 fallbackBanner = null,
             )
@@ -445,7 +536,7 @@ class StudioViewModel(
     }
 
     fun loadFileIntoBuildPrompt(fileName: String, content: String) {
-        val prompt = "Analyze and improve this file (`$fileName`):\n\n```\n${content.take(12_000)}\n```"
+        val prompt = "Analyze and improve this file (`$fileName`):\n\n```\n${content.take(60_000)}\n```"
         _buildState.update { cur ->
             cur.copy(promptDraft = prompt, statusSnackbar = "Loaded $fileName into prompt")
         }
@@ -629,6 +720,24 @@ class StudioViewModel(
             repository.deleteProjectFile(projectId, fileId)
                 .onSuccess { showMessage("File deleted") }
                 .onFailure { err -> showMessage(err.localizedMessage ?: "Failed to delete file") }
+        }
+    }
+
+    fun saveAllCodeBlocks(projectId: String, blocks: List<ExtractedCodeBlock>, onDone: () -> Unit = {}) {
+        if (blocks.isEmpty()) return
+        viewModelScope.launch {
+            var savedCount = 0
+            for (block in blocks) {
+                repository.saveProjectFile(
+                    projectId = projectId,
+                    existingFileId = null,
+                    path = block.suggestedPath,
+                    language = block.language,
+                    content = block.code,
+                ).onSuccess { savedCount++ }
+            }
+            showMessage("Saved $savedCount/${blocks.size} files to project")
+            onDone()
         }
     }
 
