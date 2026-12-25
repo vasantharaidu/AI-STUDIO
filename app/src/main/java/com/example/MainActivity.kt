@@ -479,6 +479,15 @@ private fun StudioShell(
                                     promptsInitialSubTab = subTab
                                     activeTab = StudioTab.PROMPTS
                                 },
+                                onOpenBuiltProject = { projId ->
+                                    studioViewModel.selectProject(projId)
+                                    activeTab = StudioTab.PROJECTS
+                                },
+                                onPushBuiltProject = { projId ->
+                                    studioViewModel.selectProject(projId)
+                                    gitHubInitialSubTab = 1
+                                    activeTab = StudioTab.GITHUB
+                                },
                                 hasUpdateBadge = hasUpdateBadge || hasCrashReport,
                                 externalBuildStatus = externalBuildStatus,
                             )

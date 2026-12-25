@@ -40,6 +40,11 @@ data class AttachedFile(
     val textContent: String,
 )
 
+enum class StudioComposerMode(val label: String) {
+    BUILD_APP("Build App"),
+    CHAT("Chat"),
+}
+
 data class ChatBubbleItem(
     val id: String,
     val role: String, // "user" or "model"
@@ -52,6 +57,9 @@ data class ChatBubbleItem(
     val imageThumbnails: List<Bitmap> = emptyList(),
     val generatedBitmap: Bitmap? = null,
     val groundingSources: List<GroundingSource> = emptyList(),
+    val builtProjectId: String? = null,
+    val builtProjectName: String? = null,
+    val builtFiles: List<String> = emptyList(),
 )
 
 data class CoachSuggestion(
@@ -79,6 +87,8 @@ data class BuildUiState(
     val activeSessionId: String? = null,
     val activeProjectId: String? = null,
     val sessionTitle: String = "New Session",
+    val composerMode: StudioComposerMode = StudioComposerMode.BUILD_APP,
+    val buildStepLabel: String? = null,
     val selectedModel: GeminiModelSpec = GeminiModelSpec.DEFAULT,
     val thinkingOption: ThinkingOption = GeminiModelSpec.DEFAULT.defaultThinkingLevel,
     val systemInstruction: String = "",

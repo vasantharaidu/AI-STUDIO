@@ -125,8 +125,12 @@ import com.example.ui.components.loadIdleInputAnimation
 import com.example.ui.components.rememberActiveIdleAnimation
 import com.example.ui.components.rememberIdleHintText
 import com.example.ui.components.saveIdleInputAnimation
+import com.example.ui.icons.outlined.CloudUpload
+import com.example.ui.icons.outlined.Forum
+import com.example.ui.icons.outlined.RocketLaunch
 import com.example.ui.state.BuildUiState
 import com.example.ui.state.ChatBubbleItem
+import com.example.ui.state.StudioComposerMode
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.CyanSpark
 import com.example.ui.viewmodel.StudioViewModel
@@ -143,6 +147,8 @@ fun BuildScreen(
     viewModel: StudioViewModel,
     onOpenSettings: () -> Unit,
     onOpenStudioHub: (subTab: Int) -> Unit = {},
+    onOpenBuiltProject: (projectId: String) -> Unit = {},
+    onPushBuiltProject: (projectId: String) -> Unit = {},
     hasUpdateBadge: Boolean = false,
     externalBuildStatus: BuildGameStatus? = null,
     modifier: Modifier = Modifier,
@@ -165,10 +171,15 @@ fun BuildScreen(
 
     val isComposerIdle = state.promptDraft.isBlank() && !state.isGenerating
     val activeIdleAnim = rememberActiveIdleAnimation(selectedMode = idleAnimMode, isIdle = isComposerIdle)
+    val defaultComposerHint = if (state.composerMode == StudioComposerMode.BUILD_APP) {
+        "Describe the app to build…"
+    } else {
+        stringResource(R.string.build_prompt_hint)
+    }
     val idleHintText = rememberIdleHintText(
         activeAnimation = activeIdleAnim,
         isIdle = isComposerIdle,
-        defaultHint = stringResource(R.string.build_prompt_hint),
+        defaultHint = defaultComposerHint,
     )
     val liveBuildGameStatus = remember(state.isGenerating, externalBuildStatus, state.selectedModel.displayName) {
         when {
@@ -507,16 +518,23 @@ fun BuildScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = stringResource(R.string.build_empty_title),
+                        text = if (state.composerMode == StudioComposerMode.BUILD_APP) {
+                            "What app should we build?"
+                        } else {
+                            stringResource(R.string.build_empty_title)
+                        },
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (state.tokenSaverEnabled) {
-                            "Clean chat mode · Smart Token Saver keeps answers sharp & minimal."
-                        } else {
-                            stringResource(R.string.build_empty_subtitle)
+                        text = when {
+                            state.composerMode == StudioComposerMode.BUILD_APP ->
+                                "Type an app idea — Studio Mobile generates full project files, saves them to Projects, and readies them for GitHub APK build."
+                            state.tokenSaverEnabled ->
+                                "Clean chat mode · Smart Token Saver keeps answers sharp & minimal."
+                            else ->
+                                stringResource(R.string.build_empty_subtitle)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -600,7 +618,46 @@ fun BuildScreen(
                             onEditUserBubble = { editingBubble = bubble },
                             onDeleteBubble = { viewModel.deleteTurn(bubble.id) },
                             onOpenSettings = onOpenSettings,
+                            onOpenBuiltProject = onOpenBuiltProject,
+                            onPushBuiltProject = onPushBuiltProject,
                         )
+                    }
+                }
+            }
+        }
+
+        // Live autonomous Build App progress banner
+        if (state.buildStepLabel != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("build_step_banner"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = state.buildStepLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { showMiniGame = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.testTag("build_step_play_game_button"),
+                    ) {
+                        Text("Play while building", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -686,13 +743,37 @@ fun BuildScreen(
                     }
                 }
 
-                // Smart Suggestions & Auto-Prompt Strip
+                // Mode Toggle + Smart Suggestions & Auto-Prompt Strip
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 6.dp),
                 ) {
+                    item {
+                        FilterChip(
+                            selected = state.composerMode == StudioComposerMode.BUILD_APP,
+                            onClick = { viewModel.setComposerMode(StudioComposerMode.BUILD_APP) },
+                            enabled = !state.isGenerating,
+                            leadingIcon = {
+                                Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = { Text("Build App") },
+                            modifier = Modifier.testTag("composer_mode_build_chip"),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = state.composerMode == StudioComposerMode.CHAT,
+                            onClick = { viewModel.setComposerMode(StudioComposerMode.CHAT) },
+                            enabled = !state.isGenerating,
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Forum, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = { Text("Chat") },
+                            modifier = Modifier.testTag("composer_mode_chat_chip"),
+                        )
+                    }
                     item {
                         FilterChip(
                             selected = state.isEnhancingPrompt,
@@ -1118,6 +1199,8 @@ private fun ChatBubbleCard(
     onEditUserBubble: () -> Unit = {},
     onDeleteBubble: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenBuiltProject: (projectId: String) -> Unit = {},
+    onPushBuiltProject: (projectId: String) -> Unit = {},
 ) {
     val isUser = bubble.role == "user"
     Column(
@@ -1395,6 +1478,16 @@ private fun ChatBubbleCard(
                             }
                         }
                         if (!bubble.isStreaming) {
+                            val builtId = bubble.builtProjectId
+                            if (!builtId.isNullOrBlank() && bubble.builtFiles.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                BuiltAppResultCard(
+                                    projectName = bubble.builtProjectName ?: "Built App",
+                                    savedFiles = bubble.builtFiles,
+                                    onOpenInProjects = { onOpenBuiltProject(builtId) },
+                                    onPushToGitHub = { onPushBuiltProject(builtId) },
+                                )
+                            }
                             val codeBlocks = remember(bubble.text) { StarterCatalog.extractCodeBlocks(bubble.text) }
                             Row(
                                 horizontalArrangement = Arrangement.End,
@@ -1403,7 +1496,7 @@ private fun ChatBubbleCard(
                                     .fillMaxWidth()
                                     .padding(top = 6.dp),
                             ) {
-                                if (codeBlocks.size >= 2) {
+                                if (codeBlocks.size >= 2 && bubble.builtFiles.isEmpty()) {
                                     TextButton(onClick = { onSaveAllCode(codeBlocks) }) {
                                         Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -1422,6 +1515,118 @@ private fun ChatBubbleCard(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BuiltAppResultCard(
+    projectName: String,
+    savedFiles: List<String>,
+    onOpenInProjects: () -> Unit,
+    onPushToGitHub: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, EmeraldSync.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("built_app_result_card"),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Verified,
+                    contentDescription = "Build saved",
+                    tint = EmeraldSync,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Built $projectName",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${savedFiles.size} file${if (savedFiles.size == 1) "" else "s"} auto-saved to Projects",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldSync,
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                savedFiles.take(10).forEach { filePath ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Text(
+                            text = filePath.substringAfterLast('/'),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                if (savedFiles.size > 10) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = "+${savedFiles.size - 10} more",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                OutlinedButton(
+                    onClick = onOpenInProjects,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("built_app_open_projects_button"),
+                ) {
+                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Projects", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Button(
+                    onClick = onPushToGitHub,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("built_app_push_github_button"),
+                ) {
+                    Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Push APK", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

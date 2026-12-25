@@ -32,6 +32,7 @@ import com.example.data.remote.ChatTurnInput
 import com.example.data.remote.GeminiRepository
 import com.example.data.remote.GenerationParams
 import com.example.data.remote.StreamChunkEvent
+import com.example.data.repository.StarterCatalog
 import com.example.data.repository.StudioRepository
 import com.example.ui.state.AttachedFile
 import com.example.ui.state.AttachedImage
@@ -39,6 +40,7 @@ import com.example.ui.state.BuildUiState
 import com.example.ui.state.ChatBubbleItem
 import com.example.ui.state.CoachSuggestion
 import com.example.ui.state.CompareSlotState
+import com.example.ui.state.StudioComposerMode
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -316,6 +318,10 @@ class StudioViewModel(
         viewModelScope.launch { preferencesStore.setHasBlazePlan(enabled) }
     }
 
+    fun setComposerMode(mode: StudioComposerMode) {
+        _buildState.update { it.copy(composerMode = mode, buildStepLabel = null) }
+    }
+
     fun toggleTokenSaver() {
         val next = !_buildState.value.tokenSaverEnabled
         _buildState.update { cur ->
@@ -580,11 +586,30 @@ class StudioViewModel(
             isolationStore.recordActivity(userId, basePrompt)
         }
 
-        // Inject strict DB isolation context when linked to a specific app + concise token saver rule
+        // Inject strict DB isolation context when linked to a specific app + Build App mode + smart token saver
+        val isBuildAppMode = state.composerMode == StudioComposerMode.BUILD_APP &&
+            !state.selectedModel.isImageModel &&
+            state.outputMode == OutputMode.TEXT
         val linkedProject = (projectsState.value as? UiDataState.Success)?.data
             ?.firstOrNull { it.id == state.activeProjectId }
         val effectiveSystemInstruction = buildString {
-            if (state.systemInstruction.isNotBlank()) append(state.systemInstruction.trim())
+            if (isBuildAppMode) {
+                append(
+                    "You are an autonomous mobile & web app builder working exactly like Google AI Studio Build. " +
+                        "Do NOT just write a prompt, tutorial, or vague plan — immediately BUILD the complete, working app source files requested by the user.\n" +
+                        "Output format rules:\n" +
+                        "1. Start line 1 with: `APP_NAME: <Short 2-4 Word Name>`\n" +
+                        "2. Follow with at most 2 concise sentences summarizing what you built.\n" +
+                        "3. Output complete, compile-ready source files inside fenced markdown code blocks. " +
+                        "The FIRST line inside EVERY code block MUST be the file path comment (e.g. `// src/MainScreen.kt` or `// src/App.tsx` or `<!-- index.html -->`).\n" +
+                        "4. Never output placeholders, TODO stubs, or repetitive clarifying questions — pick the smartest defaults and build on the first pass.\n" +
+                        "5. Default to Kotlin + Jetpack Compose + Material 3 unless the user requests web/API/another stack."
+                )
+            }
+            if (state.systemInstruction.isNotBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append(state.systemInstruction.trim())
+            }
             if (state.tokenSaverEnabled) {
                 if (isNotEmpty()) append("\n\n")
                 append(
@@ -600,13 +625,17 @@ class StudioViewModel(
             }
         }
 
+        if (isBuildAppMode) {
+            _buildState.update { it.copy(buildStepLabel = "Planning & writing app files…") }
+        }
+
         val params = GenerationParams(
             modelSpec = state.selectedModel,
             thinkingOption = state.thinkingOption,
             systemInstruction = effectiveSystemInstruction,
             temperature = state.temperature,
             topP = state.topP,
-            maxOutputTokens = state.maxOutputTokens,
+            maxOutputTokens = if (isBuildAppMode) maxOf(state.maxOutputTokens, 6144) else state.maxOutputTokens,
             outputMode = state.outputMode,
             schemaFields = state.schemaFields,
             enableGoogleSearch = state.enableGoogleSearch,
@@ -689,25 +718,131 @@ class StudioViewModel(
                         is StreamChunkEvent.Done -> {
                             val finalBody = event.fullText.ifBlank { "Model returned an empty response." }
                             val emptyErr = event.fullText.isBlank()
-                            _buildState.update { cur ->
-                                cur.copy(
-                                    isGenerating = false,
-                                    lastTotalTokens = event.totalTokens ?: cur.lastTotalTokens,
-                                    messages = cur.messages.map { msg ->
-                                        if (msg.id == modelBubbleId) {
-                                            msg.copy(
-                                                text = finalBody,
-                                                modelId = event.modelIdUsed,
-                                                latencyMs = event.latencyMs,
-                                                groundingSources = event.groundingSources,
-                                                isStreaming = false,
-                                                isError = emptyErr,
-                                            )
+                            val extractedBlocks = if (isBuildAppMode && !emptyErr) {
+                                StarterCatalog.extractCodeBlocks(finalBody)
+                            } else emptyList()
+
+                            if (isBuildAppMode && extractedBlocks.isNotEmpty()) {
+                                val appName = Regex("(?m)^\\s*APP_NAME:\\s*(.+)$")
+                                    .find(finalBody)?.groupValues?.get(1)?.trim()?.take(36)
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: linkedProject?.name
+                                    ?: basePrompt.split(Regex("\\s+")).take(3).joinToString(" ")
+                                        .replace(Regex("[^a-zA-Z0-9 ]"), "").trim()
+                                        .ifBlank { "Built App" }
+                                val detectedStack = detectProjectStack(basePrompt, extractedBlocks)
+                                _buildState.update { cur ->
+                                    cur.copy(
+                                        buildStepLabel = "Saving ${extractedBlocks.size} files to \"$appName\"…",
+                                        lastTotalTokens = event.totalTokens ?: cur.lastTotalTokens,
+                                        messages = cur.messages.map { msg ->
+                                            if (msg.id == modelBubbleId) {
+                                                msg.copy(
+                                                    text = finalBody,
+                                                    modelId = event.modelIdUsed,
+                                                    latencyMs = event.latencyMs,
+                                                    groundingSources = event.groundingSources,
+                                                    isStreaming = false,
+                                                    isError = false,
+                                                )
+                                            } else msg
+                                        },
+                                    )
+                                }
+
+                                // Auto-create or reuse isolated Project and save every built file
+                                val targetProjId = linkedProject?.id ?: run {
+                                    val created = repository.createProject(
+                                        name = appName,
+                                        description = basePrompt.take(180),
+                                        stack = detectedStack,
+                                        defaultModelId = event.modelIdUsed,
+                                    ).getOrNull()
+                                    if (created != null) {
+                                        val cfg = ProjectIsolationConfig(
+                                            projectId = created,
+                                            dbMode = if (detectedStack == ProjectStack.ANDROID) {
+                                                AppDatabaseMode.ROOM_LOCAL
+                                            } else {
+                                                AppDatabaseMode.FIRESTORE_SEPARATE
+                                            },
+                                            dbNamespace = ProjectIsolationStore.generateDbNamespace(appName),
+                                        )
+                                        if (isolationStore != null && userId.isNotBlank()) {
+                                            isolationStore.saveConfig(userId, cfg)
+                                            _isolationConfigs.value = isolationStore.loadAllConfigs(userId)
                                         } else {
-                                            msg
+                                            _isolationConfigs.update { it + (created to cfg) }
                                         }
-                                    },
-                                )
+                                        val manifest = ProjectIsolationStore.buildIsolationManifest(appName, detectedStack.label, cfg)
+                                        repository.saveProjectFile(
+                                            projectId = created,
+                                            existingFileId = null,
+                                            path = "DATABASE_ISOLATION.md",
+                                            language = "markdown",
+                                            content = manifest,
+                                        )
+                                    }
+                                    created
+                                }
+
+                                val savedPaths = mutableListOf<String>()
+                                if (targetProjId != null) {
+                                    for (block in extractedBlocks) {
+                                        repository.saveProjectFile(
+                                            projectId = targetProjId,
+                                            existingFileId = null,
+                                            path = block.suggestedPath,
+                                            language = block.language,
+                                            content = block.code,
+                                        ).onSuccess { savedPaths.add(block.suggestedPath) }
+                                    }
+                                    selectProject(targetProjId)
+                                }
+
+                                _buildState.update { cur ->
+                                    cur.copy(
+                                        isGenerating = false,
+                                        buildStepLabel = null,
+                                        activeProjectId = targetProjId ?: cur.activeProjectId,
+                                        statusSnackbar = if (targetProjId != null) {
+                                            "Built \"$appName\" — saved ${savedPaths.size} files to Projects!"
+                                        } else {
+                                            "Generated ${extractedBlocks.size} files — tap Save All to store in a project."
+                                        },
+                                        messages = cur.messages.map { msg ->
+                                            if (msg.id == modelBubbleId) {
+                                                msg.copy(
+                                                    builtProjectId = targetProjId,
+                                                    builtProjectName = appName,
+                                                    builtFiles = if (savedPaths.isNotEmpty()) savedPaths else extractedBlocks.map { it.suggestedPath },
+                                                )
+                                            } else msg
+                                        },
+                                    )
+                                }
+                            } else {
+                                _buildState.update { cur ->
+                                    cur.copy(
+                                        isGenerating = false,
+                                        buildStepLabel = null,
+                                        lastTotalTokens = event.totalTokens ?: cur.lastTotalTokens,
+                                        messages = cur.messages.map { msg ->
+                                            if (msg.id == modelBubbleId) {
+                                                msg.copy(
+                                                    text = finalBody,
+                                                    modelId = event.modelIdUsed,
+                                                    latencyMs = event.latencyMs,
+                                                    groundingSources = event.groundingSources,
+                                                    isStreaming = false,
+                                                    isError = emptyErr,
+                                                )
+                                            } else {
+                                                msg
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -719,6 +854,7 @@ class StudioViewModel(
                 _buildState.update { cur ->
                     cur.copy(
                         isGenerating = false,
+                        buildStepLabel = null,
                         messages = cur.messages.map { msg ->
                             if (msg.id == modelBubbleId) {
                                 msg.copy(
@@ -750,6 +886,7 @@ class StudioViewModel(
         _buildState.update { cur ->
             cur.copy(
                 isGenerating = false,
+                buildStepLabel = null,
                 messages = cur.messages.map { msg ->
                     if (msg.id == bubbleId) {
                         msg.copy(text = message, isStreaming = false, isError = true)
@@ -758,6 +895,18 @@ class StudioViewModel(
                     }
                 },
             )
+        }
+    }
+
+    private fun detectProjectStack(prompt: String, blocks: List<ExtractedCodeBlock>): ProjectStack {
+        val lower = prompt.lowercase()
+        val exts = blocks.map { it.suggestedPath.substringAfterLast('.', "").lowercase() }.toSet()
+        return when {
+            "html" in exts || "tsx" in exts || "jsx" in exts || "css" in exts ||
+                lower.contains("website") || lower.contains("web app") || lower.contains("react") -> ProjectStack.WEB
+            "py" in exts || "go" in exts || "sql" in exts ||
+                lower.contains("backend") || lower.contains("rest api") || lower.contains("server") -> ProjectStack.API
+            else -> ProjectStack.ANDROID
         }
     }
 
