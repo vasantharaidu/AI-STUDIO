@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -35,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Download
@@ -43,10 +43,10 @@ import androidx.compose.material.icons.outlined.InstallMobile
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +76,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.core.SciFiCoreEmblem
+import com.example.core.SciFiFieldLayer
+import com.example.core.SciFiHudFrame
+import com.example.core.SciFiVisualBlueprint
 import com.example.data.model.GitHubRelease
 import com.example.data.model.UpdaterStatus
 import java.text.SimpleDateFormat
@@ -84,168 +88,70 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.random.Random
-
-enum class SciFiVisualMode {
-    WARP_SPEED,
-    ORBITAL_CORE,
-    CYBER_MATRIX,
-    QUANTUM_RADAR,
-    NEBULA_HORIZON,
-    CHRONO_LATTICE,
-}
-
-data class SciFiInstallPreset(
-    val id: String,
-    val label: String,
-    val codeTag: String,
-    val mode: SciFiVisualMode,
-    val primary: Color,
-    val secondary: Color,
-    val backdropTop: Color,
-    val backdropBottom: Color,
-)
-
-object SciFiInstallPresets {
-    private const val PREFS = "studio_scifi_install"
-    private const val KEY_LAST_INDEX = "last_scifi_preset_idx"
-
-    val all: List<SciFiInstallPreset> = listOf(
-        SciFiInstallPreset(
-            id = "aurora_warp",
-            label = "Aurora Warp",
-            codeTag = "SYS // WARP-01",
-            mode = SciFiVisualMode.WARP_SPEED,
-            primary = Color(0xFF00E5FF),
-            secondary = Color(0xFF8B5CF6),
-            backdropTop = Color(0xFF07111F),
-            backdropBottom = Color(0xFF0D0820),
-        ),
-        SciFiInstallPreset(
-            id = "orbital_core",
-            label = "Orbital Core",
-            codeTag = "SYS // CORE-02",
-            mode = SciFiVisualMode.ORBITAL_CORE,
-            primary = Color(0xFF00F5A0),
-            secondary = Color(0xFF00D9F5),
-            backdropTop = Color(0xFF041412),
-            backdropBottom = Color(0xFF06101B),
-        ),
-        SciFiInstallPreset(
-            id = "cyber_matrix",
-            label = "Cyber Matrix",
-            codeTag = "SYS // GRID-03",
-            mode = SciFiVisualMode.CYBER_MATRIX,
-            primary = Color(0xFF22FFB8),
-            secondary = Color(0xFF0EA5E9),
-            backdropTop = Color(0xFF030D0E),
-            backdropBottom = Color(0xFF06161B),
-        ),
-        SciFiInstallPreset(
-            id = "quantum_radar",
-            label = "Quantum Radar",
-            codeTag = "SYS // RADR-04",
-            mode = SciFiVisualMode.QUANTUM_RADAR,
-            primary = Color(0xFFF43F9E),
-            secondary = Color(0xFF6366F1),
-            backdropTop = Color(0xFF13061A),
-            backdropBottom = Color(0xFF090A1D),
-        ),
-        SciFiInstallPreset(
-            id = "nebula_horizon",
-            label = "Nebula Pulse",
-            codeTag = "SYS // NEBL-05",
-            mode = SciFiVisualMode.NEBULA_HORIZON,
-            primary = Color(0xFFFFB020),
-            secondary = Color(0xFFFF4D8D),
-            backdropTop = Color(0xFF170B08),
-            backdropBottom = Color(0xFF170815),
-        ),
-        SciFiInstallPreset(
-            id = "chrono_lattice",
-            label = "Chrono Lattice",
-            codeTag = "SYS // CHRN-06",
-            mode = SciFiVisualMode.CHRONO_LATTICE,
-            primary = Color(0xFF38BDF8),
-            secondary = Color(0xFFF5C451),
-            backdropTop = Color(0xFF060E18),
-            backdropBottom = Color(0xFF12100A),
-        ),
-    )
-
-    fun pickNextPreset(context: Context): SciFiInstallPreset {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val lastIdx = prefs.getInt(KEY_LAST_INDEX, -1)
-        val candidates = all.indices.filter { it != lastIdx }
-        val nextIdx = candidates[Random.nextInt(candidates.size)]
-        prefs.edit().putInt(KEY_LAST_INDEX, nextIdx).apply()
-        return all[nextIdx]
-    }
-
-    fun nextAfter(current: SciFiInstallPreset, context: Context): SciFiInstallPreset {
-        val idx = all.indexOfFirst { it.id == current.id }.takeIf { it >= 0 } ?: 0
-        val nextIdx = (idx + 1) % all.size
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putInt(KEY_LAST_INDEX, nextIdx).apply()
-        return all[nextIdx]
-    }
-}
 
 @Composable
 fun SciFiInstallDeck(
-    preset: SciFiInstallPreset,
+    blueprint: SciFiVisualBlueprint,
+    isGeneratingVisual: Boolean,
+    visualError: String?,
     status: UpdaterStatus,
     lastCheckedMs: Long,
-    onShuffleLook: () -> Unit,
+    onGenerateNewLook: () -> Unit,
     onCheckNow: () -> Unit,
     onDownload: (GitHubRelease) -> Unit,
     onCancelDownload: () -> Unit,
     onInstall: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val infinite = rememberInfiniteTransition(label = "scifi_install_${preset.id}")
+    val primary = blueprint.primaryColor
+    val secondary = blueprint.secondaryColor
+    val tertiary = blueprint.tertiaryColor
+    val bgTop = blueprint.backdropTopColor
+    val bgBottom = blueprint.backdropBottomColor
+
+    val basePeriod = (3600f / blueprint.speedMultiplier).toInt().coerceIn(1800, 6200)
+    val infinite = rememberInfiniteTransition(label = "scifi_bp_${blueprint.seedId}")
     val sweep by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            animation = tween(durationMillis = basePeriod, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "scifi_sweep",
+        label = "bp_sweep",
     )
     val fastSweep by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1700, easing = LinearEasing),
+            animation = tween(durationMillis = (basePeriod * 0.52f).toInt().coerceAtLeast(950), easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "scifi_fast_sweep",
+        label = "bp_fast",
     )
     val pulse by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = (basePeriod * 0.62f).toInt().coerceAtLeast(1200), easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
-        label = "scifi_pulse",
+        label = "bp_pulse",
     )
     val phase by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            animation = tween(durationMillis = basePeriod, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "scifi_phase",
+        label = "bp_phase",
     )
 
     val statusColor = when (status) {
         is UpdaterStatus.Error -> Color(0xFFFF5C7A)
-        is UpdaterStatus.UpToDate, is UpdaterStatus.ReadyToInstall -> preset.primary
-        is UpdaterStatus.Downloading -> preset.secondary
-        else -> preset.primary
+        is UpdaterStatus.Downloading -> secondary
+        else -> primary
     }
     val statusBadge = when (status) {
         UpdaterStatus.Idle -> "STANDBY"
@@ -259,8 +165,8 @@ fun SciFiInstallDeck(
 
     Surface(
         shape = RoundedCornerShape(26.dp),
-        color = preset.backdropTop,
-        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.55f)),
+        color = bgTop,
+        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.6f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("scifi_install_deck"),
@@ -268,27 +174,23 @@ fun SciFiInstallDeck(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(preset.backdropTop, preset.backdropBottom),
-                    )
-                ),
+                .background(Brush.verticalGradient(colors = listOf(bgTop, bgBottom))),
         ) {
-            // Full-bleed live Sci-Fi animated backdrop canvas
             Canvas(modifier = Modifier.matchParentSize()) {
-                drawSciFiBackdrop(
-                    mode = preset.mode,
-                    primary = preset.primary,
-                    secondary = preset.secondary,
+                drawProceduralField(
+                    layer = blueprint.fieldLayer,
+                    primary = primary,
+                    secondary = secondary,
+                    tertiary = tertiary,
+                    particleCount = blueprint.particleCount,
                     phase = phase,
                     pulse = pulse,
                     sweep = sweep,
                 )
-                drawHudCornerBrackets(
-                    color = preset.primary.copy(alpha = 0.72f),
-                    strokePx = 2.dp.toPx(),
-                    lenPx = 18.dp.toPx(),
-                    insetPx = 12.dp.toPx(),
+                drawHudFrameOverlay(
+                    style = blueprint.hudFrame,
+                    color = primary.copy(alpha = 0.72f),
+                    secondary = secondary.copy(alpha = 0.45f),
                 )
             }
 
@@ -298,30 +200,30 @@ fun SciFiInstallDeck(
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 16.dp),
             ) {
-                // Top HUD Strip: Preset codename + Live status + Shuffle Look button
+                // Top HUD Strip: Generation Code + Status Pill + Generate New AI Look button
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = preset.primary.copy(alpha = 0.14f),
-                        border = BorderStroke(0.8.dp, preset.primary.copy(alpha = 0.45f)),
+                        color = primary.copy(alpha = 0.14f),
+                        border = BorderStroke(0.8.dp, primary.copy(alpha = 0.45f)),
                     ) {
                         Text(
-                            text = preset.codeTag,
+                            text = blueprint.codeTag,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = FontFamily.Monospace,
-                                letterSpacing = 1.sp,
+                                letterSpacing = 0.8.sp,
                                 fontSize = 10.sp,
                             ),
-                            color = preset.primary,
+                            color = primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = statusColor.copy(alpha = 0.16f),
@@ -350,30 +252,42 @@ fun SciFiInstallDeck(
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = onShuffleLook,
-                        modifier = Modifier.testTag("scifi_shuffle_look_button"),
+                        onClick = onGenerateNewLook,
+                        enabled = !isGeneratingVisual,
+                        modifier = Modifier.testTag("scifi_generate_new_look_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Shuffle,
-                            contentDescription = "Change sci-fi look & animation",
-                            tint = preset.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        if (isGeneratingVisual) {
+                            CircularProgressIndicator(
+                                color = primary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = "Generate fresh AI sci-fi visual",
+                                tint = primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
 
                 Spacer(Modifier.height(6.dp))
 
-                // Central Futuristic Reactor / Core Orb
+                // Central Procedural Multi-Layer Core Orb
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(144.dp),
+                    modifier = Modifier.size(148.dp),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawSciFiCoreOrb(
-                            mode = preset.mode,
-                            primary = preset.primary,
-                            secondary = preset.secondary,
+                        drawProceduralCore(
+                            emblem = blueprint.coreEmblem,
+                            ringCount = blueprint.ringCount,
+                            orbitCount = blueprint.orbitCount,
+                            primary = primary,
+                            secondary = secondary,
+                            tertiary = tertiary,
                             sweep = sweep,
                             fastSweep = fastSweep,
                             pulse = pulse,
@@ -387,7 +301,7 @@ fun SciFiInstallDeck(
                             (scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn())
                                 .togetherWith(scaleOut() + fadeOut())
                         },
-                        label = "scifi_core_icon",
+                        label = "bp_core_icon",
                     ) { _ ->
                         val icon = when (status) {
                             is UpdaterStatus.UpToDate -> Icons.Outlined.CheckCircle
@@ -403,7 +317,7 @@ fun SciFiInstallDeck(
                                 .size(68.dp)
                                 .graphicsLayer {
                                     val s = if (status is UpdaterStatus.UpdateAvailable || status is UpdaterStatus.ReadyToInstall) {
-                                        0.95f + 0.1f * pulse
+                                        0.94f + 0.1f * pulse
                                     } else {
                                         1f
                                     }
@@ -414,8 +328,8 @@ fun SciFiInstallDeck(
                                 .background(
                                     Brush.radialGradient(
                                         colors = listOf(
-                                            statusColor.copy(alpha = 0.34f),
-                                            preset.secondary.copy(alpha = 0.12f),
+                                            statusColor.copy(alpha = 0.36f),
+                                            secondary.copy(alpha = 0.14f),
                                         )
                                     )
                                 ),
@@ -430,24 +344,49 @@ fun SciFiInstallDeck(
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
-
+                // Codename + AI tagline
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = preset.label.uppercase(Locale.US),
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    text = if (isGeneratingVisual) "SYNTHESIZING NEW VISUAL…" else blueprint.codename,
+                    style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
                         letterSpacing = 2.sp,
                     ),
-                    color = preset.primary.copy(alpha = 0.85f),
+                    color = primary,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = if (blueprint.generatedByAi) {
+                        "AI GENERATED · ${blueprint.tagline}"
+                    } else {
+                        blueprint.tagline
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.65f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
 
-                Spacer(Modifier.height(8.dp))
+                if (!visualError.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(onClick = onGenerateNewLook) {
+                        Text(
+                            text = "Retry fresh AI visual",
+                            color = tertiary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
 
-                // Predictable Status Copy & Action Deck
+                Spacer(Modifier.height(10.dp))
+
+                // Predictable Status Copy & Download / Install Deck
                 AnimatedContent(
                     targetState = status,
                     transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
-                    label = "scifi_status_body",
+                    label = "bp_status_body",
                 ) { st ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -464,15 +403,15 @@ fun SciFiInstallDeck(
                                     textAlign = TextAlign.Center,
                                 )
                                 Text(
-                                    text = "Installed v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.VERSION_CODE}). Auto-builds run only when new commits hit your repo.",
+                                    text = "Installed v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.VERSION_CODE}). Every new update unlocks a freshly designed sci-fi visual.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    color = Color.White.copy(alpha = 0.74f),
                                     textAlign = TextAlign.Center,
                                 )
                                 SciFiActionButton(
                                     label = "Scan for Updates",
                                     icon = Icons.Outlined.Refresh,
-                                    primary = preset.primary,
+                                    primary = primary,
                                     onClick = onCheckNow,
                                     testTag = "scifi_check_button",
                                 )
@@ -495,14 +434,14 @@ fun SciFiInstallDeck(
                                 Text(
                                     text = "System Up to Date",
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = preset.primary,
+                                    color = primary,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
                                     text = if (st.latestTag != null) {
                                         "Installed v${BuildConfig.VERSION_NAME} · Latest ${st.latestTag}"
                                     } else {
-                                        "Installed v${BuildConfig.VERSION_NAME} · No published release APK yet"
+                                        "Installed v${BuildConfig.VERSION_NAME} · No published APK yet"
                                     },
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                     color = Color.White.copy(alpha = 0.78f),
@@ -510,7 +449,7 @@ fun SciFiInstallDeck(
                                 )
                                 OutlinedButton(
                                     onClick = onCheckNow,
-                                    border = BorderStroke(1.dp, preset.primary.copy(alpha = 0.55f)),
+                                    border = BorderStroke(1.dp, primary.copy(alpha = 0.55f)),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                     modifier = Modifier.testTag("scifi_recheck_button"),
@@ -524,7 +463,7 @@ fun SciFiInstallDeck(
                                 Text(
                                     text = "Upgrade ${st.release.tagName}",
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = preset.primary,
+                                    color = primary,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
@@ -536,7 +475,7 @@ fun SciFiInstallDeck(
                                 SciFiActionButton(
                                     label = "Download & Update",
                                     icon = Icons.Outlined.Download,
-                                    primary = preset.primary,
+                                    primary = primary,
                                     enabled = st.apkAsset != null,
                                     onClick = { onDownload(st.release) },
                                     testTag = "download_update_button",
@@ -546,7 +485,7 @@ fun SciFiInstallDeck(
                                 val animatedProgress by animateFloatAsState(
                                     targetValue = st.progress,
                                     animationSpec = spring(stiffness = Spring.StiffnessLow),
-                                    label = "scifi_dl_progress",
+                                    label = "bp_dl_progress",
                                 )
                                 Text(
                                     text = "Downloading ${st.release.tagName}…",
@@ -556,8 +495,9 @@ fun SciFiInstallDeck(
                                 )
                                 SegmentedEnergyBar(
                                     progress = animatedProgress,
-                                    primary = preset.primary,
-                                    secondary = preset.secondary,
+                                    primary = primary,
+                                    secondary = secondary,
+                                    tertiary = tertiary,
                                 )
                                 Text(
                                     text = "${formatBytesSciFi(st.bytesDownloaded)} / ${formatBytesSciFi(st.totalBytes)} · ${formatBytesSciFi(st.speedBytesPerSec)}/s · ${(st.progress * 100).toInt()}%",
@@ -572,7 +512,7 @@ fun SciFiInstallDeck(
                                 Text(
                                     text = "Ready to Install ${st.release.tagName}",
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = preset.primary,
+                                    color = primary,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center,
                                 )
@@ -585,7 +525,7 @@ fun SciFiInstallDeck(
                                 SciFiActionButton(
                                     label = "Install Update",
                                     icon = Icons.Outlined.InstallMobile,
-                                    primary = preset.primary,
+                                    primary = primary,
                                     onClick = { onInstall(st.apkFilePath) },
                                     testTag = "install_update_button",
                                 )
@@ -616,23 +556,57 @@ fun SciFiInstallDeck(
                     }
                 }
 
+                Spacer(Modifier.height(12.dp))
+
+                // Creator Vision Signature Badge
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = secondary.copy(alpha = 0.14f),
+                    border = BorderStroke(0.8.dp, primary.copy(alpha = 0.4f)),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = tertiary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "IDEA & VISION BY ${blueprint.creatorName.uppercase(Locale.US)}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 0.9.sp,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = Color.White.copy(alpha = 0.9f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
                 if (lastCheckedMs > 0L) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Outlined.Schedule,
                             contentDescription = null,
-                            tint = preset.primary.copy(alpha = 0.7f),
-                            modifier = Modifier.size(12.dp),
+                            tint = primary.copy(alpha = 0.65f),
+                            modifier = Modifier.size(11.dp),
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "LAST SCAN // ${formatTimestampSciFi(lastCheckedMs)}",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
+                                fontSize = 9.sp,
                             ),
-                            color = Color.White.copy(alpha = 0.6f),
+                            color = Color.White.copy(alpha = 0.55f),
                         )
                     }
                 }
@@ -684,6 +658,7 @@ private fun SegmentedEnergyBar(
     progress: Float,
     primary: Color,
     secondary: Color,
+    tertiary: Color,
 ) {
     val segments = 20
     Row(
@@ -695,7 +670,11 @@ private fun SegmentedEnergyBar(
         for (i in 0 until segments) {
             val threshold = (i + 1).toFloat() / segments.toFloat()
             val active = progress >= threshold - 0.02f
-            val tint = if (i % 2 == 0) primary else secondary
+            val tint = when (i % 3) {
+                0 -> primary
+                1 -> secondary
+                else -> tertiary
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -707,159 +686,192 @@ private fun SegmentedEnergyBar(
     }
 }
 
-private fun DrawScope.drawHudCornerBrackets(
+private fun DrawScope.drawHudFrameOverlay(
+    style: SciFiHudFrame,
     color: Color,
-    strokePx: Float,
-    lenPx: Float,
-    insetPx: Float,
+    secondary: Color,
 ) {
     val w = size.width
     val h = size.height
-    // Top-left
-    drawLine(color, Offset(insetPx, insetPx), Offset(insetPx + lenPx, insetPx), strokePx)
-    drawLine(color, Offset(insetPx, insetPx), Offset(insetPx, insetPx + lenPx), strokePx)
-    // Top-right
-    drawLine(color, Offset(w - insetPx, insetPx), Offset(w - insetPx - lenPx, insetPx), strokePx)
-    drawLine(color, Offset(w - insetPx, insetPx), Offset(w - insetPx, insetPx + lenPx), strokePx)
-    // Bottom-left
-    drawLine(color, Offset(insetPx, h - insetPx), Offset(insetPx + lenPx, h - insetPx), strokePx)
-    drawLine(color, Offset(insetPx, h - insetPx), Offset(insetPx, h - insetPx - lenPx), strokePx)
-    // Bottom-right
-    drawLine(color, Offset(w - insetPx, h - insetPx), Offset(w - insetPx - lenPx, h - insetPx), strokePx)
-    drawLine(color, Offset(w - insetPx, h - insetPx), Offset(w - insetPx, h - insetPx - lenPx), strokePx)
+    val inset = 12.dp.toPx()
+    val stroke = 2.dp.toPx()
+    val len = 20.dp.toPx()
+
+    when (style) {
+        SciFiHudFrame.CORNER_BRACKETS -> {
+            drawLine(color, Offset(inset, inset), Offset(inset + len, inset), stroke)
+            drawLine(color, Offset(inset, inset), Offset(inset, inset + len), stroke)
+            drawLine(color, Offset(w - inset, inset), Offset(w - inset - len, inset), stroke)
+            drawLine(color, Offset(w - inset, inset), Offset(w - inset, inset + len), stroke)
+            drawLine(color, Offset(inset, h - inset), Offset(inset + len, h - inset), stroke)
+            drawLine(color, Offset(inset, h - inset), Offset(inset, h - inset - len), stroke)
+            drawLine(color, Offset(w - inset, h - inset), Offset(w - inset - len, h - inset), stroke)
+            drawLine(color, Offset(w - inset, h - inset), Offset(w - inset, h - inset - len), stroke)
+        }
+        SciFiHudFrame.TECH_CHAMFER -> {
+            val c = 18.dp.toPx()
+            val p = Path().apply {
+                moveTo(inset + c, inset); lineTo(w - inset - c, inset)
+                lineTo(w - inset, inset + c); lineTo(w - inset, h - inset - c)
+                lineTo(w - inset - c, h - inset); lineTo(inset + c, h - inset)
+                lineTo(inset, h - inset - c); lineTo(inset, inset + c); close()
+            }
+            drawPath(p, color = color.copy(alpha = 0.35f), style = Stroke(width = 1.4.dp.toPx()))
+            drawLine(secondary, Offset(inset + c, inset), Offset(inset + c + 36.dp.toPx(), inset), stroke)
+            drawLine(secondary, Offset(w - inset - c - 36.dp.toPx(), h - inset), Offset(w - inset - c, h - inset), stroke)
+        }
+        SciFiHudFrame.DUAL_RAILS -> {
+            drawLine(color, Offset(inset, inset + 12.dp.toPx()), Offset(inset, h - inset - 12.dp.toPx()), stroke)
+            drawLine(color, Offset(w - inset, inset + 12.dp.toPx()), Offset(w - inset, h - inset - 12.dp.toPx()), stroke)
+            drawLine(secondary, Offset(inset + 5.dp.toPx(), inset + 36.dp.toPx()), Offset(inset + 5.dp.toPx(), h - inset - 36.dp.toPx()), 1.2.dp.toPx())
+            drawLine(secondary, Offset(w - inset - 5.dp.toPx(), inset + 36.dp.toPx()), Offset(w - inset - 5.dp.toPx(), h - inset - 36.dp.toPx()), 1.2.dp.toPx())
+        }
+        SciFiHudFrame.TARGET_RETICLE -> {
+            val midY = h * 0.42f
+            drawLine(color.copy(alpha = 0.5f), Offset(inset, midY), Offset(inset + 18.dp.toPx(), midY), stroke)
+            drawLine(color.copy(alpha = 0.5f), Offset(w - inset - 18.dp.toPx(), midY), Offset(w - inset, midY), stroke)
+            drawCircle(secondary, radius = 3.dp.toPx(), center = Offset(inset + 22.dp.toPx(), midY))
+            drawCircle(secondary, radius = 3.dp.toPx(), center = Offset(w - inset - 22.dp.toPx(), midY))
+            drawLine(color, Offset(inset, inset), Offset(inset + len, inset), stroke)
+            drawLine(color, Offset(w - inset - len, h - inset), Offset(w - inset, h - inset), stroke)
+        }
+    }
 }
 
-private fun DrawScope.drawSciFiBackdrop(
-    mode: SciFiVisualMode,
+private fun DrawScope.drawProceduralField(
+    layer: SciFiFieldLayer,
     primary: Color,
     secondary: Color,
+    tertiary: Color,
+    particleCount: Int,
     phase: Float,
     pulse: Float,
     sweep: Float,
 ) {
-    val center = Offset(size.width / 2f, size.height * 0.42f)
-    when (mode) {
-        SciFiVisualMode.WARP_SPEED -> {
+    val center = Offset(size.width / 2f, size.height * 0.38f)
+    when (layer) {
+        SciFiFieldLayer.WARP_STREAKS -> {
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(primary.copy(alpha = 0.18f), Color.Transparent),
-                    center = center,
-                    radius = size.minDimension * 0.72f,
-                ),
+                brush = Brush.radialGradient(listOf(primary.copy(alpha = 0.2f), Color.Transparent), center, size.minDimension * 0.72f),
                 center = center,
                 radius = size.minDimension * 0.72f,
             )
-            for (i in 0 until 18) {
-                val angle = (i * 20.0 + sweep * 0.15) * PI / 180.0
-                val p = (phase + i * 0.08f) % 1f
-                val r1 = 44f + p * (size.maxDimension * 0.42f)
-                val r2 = r1 + 26f + p * 42f
-                val s = Offset(center.x + cos(angle).toFloat() * r1, center.y + sin(angle).toFloat() * r1)
-                val e = Offset(center.x + cos(angle).toFloat() * r2, center.y + sin(angle).toFloat() * r2)
+            for (i in 0 until particleCount) {
+                val angle = (i * (360.0 / particleCount) + sweep * 0.14) * PI / 180.0
+                val p = (phase + i * (1f / particleCount)) % 1f
+                val r1 = 36f + p * (size.maxDimension * 0.45f)
+                val r2 = r1 + 22f + p * 44f
+                val tint = when (i % 3) { 0 -> primary; 1 -> secondary; else -> tertiary }
                 drawLine(
-                    color = (if (i % 2 == 0) primary else secondary).copy(alpha = (1f - p) * 0.35f),
-                    start = s,
-                    end = e,
+                    color = tint.copy(alpha = (1f - p) * 0.38f),
+                    start = Offset(center.x + cos(angle).toFloat() * r1, center.y + sin(angle).toFloat() * r1),
+                    end = Offset(center.x + cos(angle).toFloat() * r2, center.y + sin(angle).toFloat() * r2),
                     strokeWidth = 2f,
                     cap = StrokeCap.Round,
                 )
             }
         }
-        SciFiVisualMode.CYBER_MATRIX -> {
-            val step = 34.dp.toPx()
-            val gridColor = primary.copy(alpha = 0.08f)
+        SciFiFieldLayer.MATRIX_GRID -> {
+            val step = 32.dp.toPx()
+            val grid = primary.copy(alpha = 0.08f)
             var x = 0f
-            while (x < size.width) {
-                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
-                x += step
-            }
+            while (x < size.width) { drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1f); x += step }
             var y = 0f
-            while (y < size.height) {
-                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
-                y += step
-            }
+            while (y < size.height) { drawLine(grid, Offset(0f, y), Offset(size.width, y), 1f); y += step }
             val scanY = phase * size.height
             drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, primary.copy(alpha = 0.2f), Color.Transparent),
-                    startY = scanY - 36f,
-                    endY = scanY + 36f,
-                ),
-                topLeft = Offset(0f, scanY - 36f),
-                size = Size(size.width, 72f),
+                brush = Brush.verticalGradient(listOf(Color.Transparent, tertiary.copy(alpha = 0.22f), Color.Transparent), startY = scanY - 38f, endY = scanY + 38f),
+                topLeft = Offset(0f, scanY - 38f),
+                size = Size(size.width, 76f),
             )
         }
-        SciFiVisualMode.QUANTUM_RADAR -> {
-            for (r in listOf(0.28f, 0.46f, 0.64f)) {
+        SciFiFieldLayer.SONAR_RINGS -> {
+            for (r in 1..4) {
+                val frac = ((r / 4f) + phase * 0.25f) % 1f
                 drawCircle(
-                    color = secondary.copy(alpha = 0.14f),
-                    radius = size.minDimension * r,
+                    color = (if (r % 2 == 0) secondary else primary).copy(alpha = (1f - frac) * 0.28f),
+                    radius = size.minDimension * (0.18f + frac * 0.6f),
                     center = center,
-                    style = Stroke(width = 1.2f),
+                    style = Stroke(width = 1.4.dp.toPx()),
                 )
             }
             drawArc(
-                brush = Brush.sweepGradient(
-                    colors = listOf(Color.Transparent, primary.copy(alpha = 0.24f), Color.Transparent),
-                    center = center,
-                ),
+                brush = Brush.sweepGradient(listOf(Color.Transparent, primary.copy(alpha = 0.24f), Color.Transparent), center = center),
                 startAngle = sweep,
-                sweepAngle = 70f,
+                sweepAngle = 68f,
                 useCenter = true,
-                topLeft = Offset(center.x - size.minDimension * 0.6f, center.y - size.minDimension * 0.6f),
-                size = Size(size.minDimension * 1.2f, size.minDimension * 1.2f),
+                topLeft = Offset(center.x - size.minDimension * 0.62f, center.y - size.minDimension * 0.62f),
+                size = Size(size.minDimension * 1.24f, size.minDimension * 1.24f),
             )
         }
-        SciFiVisualMode.NEBULA_HORIZON -> {
+        SciFiFieldLayer.NEBULA_DRIFT -> {
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(secondary.copy(alpha = 0.22f), primary.copy(alpha = 0.08f), Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.96f),
-                    radius = size.width * 0.72f,
-                ),
-                center = Offset(size.width * 0.5f, size.height * 0.96f),
-                radius = size.width * 0.72f,
+                brush = Brush.radialGradient(listOf(secondary.copy(alpha = 0.26f), primary.copy(alpha = 0.08f), Color.Transparent), Offset(size.width * 0.5f, size.height * 0.92f), size.width * 0.78f),
+                center = Offset(size.width * 0.5f, size.height * 0.92f),
+                radius = size.width * 0.78f,
             )
-            for (i in 0 until 12) {
-                val px = ((i * 73f + phase * 55f) % size.width)
-                val py = ((i * 97f + (1f - pulse) * 28f) % size.height)
-                drawCircle(
-                    color = (if (i % 2 == 0) primary else secondary).copy(alpha = 0.22f),
-                    radius = (2f + (i % 3) * 1.4f),
-                    center = Offset(px, py),
+            for (i in 0 until particleCount) {
+                val px = ((i * 83f + phase * 70f) % size.width)
+                val py = ((i * 61f + (1f - pulse) * 32f) % size.height)
+                val tint = when (i % 3) { 0 -> primary; 1 -> secondary; else -> tertiary }
+                drawCircle(color = tint.copy(alpha = 0.26f), radius = 1.8f + (i % 3) * 1.5f, center = Offset(px, py))
+            }
+        }
+        SciFiFieldLayer.WAVE_SPECTRUM -> {
+            val baseY = size.height * 0.86f
+            val bars = particleCount.coerceIn(14, 30)
+            val gap = size.width / bars
+            for (i in 0 until bars) {
+                val wave = (sin(phase * 2 * PI + i * 0.55) * 0.5 + 0.5).toFloat()
+                val bh = 10.dp.toPx() + wave * 34.dp.toPx()
+                val tint = if (i % 2 == 0) primary else tertiary
+                drawLine(
+                    color = tint.copy(alpha = 0.22f),
+                    start = Offset(i * gap + gap / 2f, baseY),
+                    end = Offset(i * gap + gap / 2f, baseY - bh),
+                    strokeWidth = (gap * 0.35f).coerceAtLeast(2f),
+                    cap = StrokeCap.Round,
                 )
             }
         }
-        SciFiVisualMode.ORBITAL_CORE, SciFiVisualMode.CHRONO_LATTICE -> {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(primary.copy(alpha = 0.16f), secondary.copy(alpha = 0.06f), Color.Transparent),
-                    center = center,
-                    radius = size.minDimension * 0.68f,
-                ),
-                center = center,
-                radius = size.minDimension * 0.68f,
-            )
-            val tickCount = 24
-            val outerR = size.minDimension * 0.54f
-            for (i in 0 until tickCount) {
-                val ang = (i * (360f / tickCount) + sweep * 0.08f) * PI / 180.0
-                val innerR = outerR - if (i % 3 == 0) 10f else 5f
+        SciFiFieldLayer.STAR_LATTICE -> {
+            val pts = List(particleCount.coerceAtMost(18)) { i ->
+                val ang = ((i * 137.5 + sweep * 0.08) * PI / 180.0)
+                val rad = (size.minDimension * 0.22f) + ((i * 29) % 100) / 100f * (size.minDimension * 0.42f)
+                Offset(center.x + cos(ang).toFloat() * rad, center.y + sin(ang).toFloat() * rad)
+            }
+            for (i in pts.indices) {
+                val next = pts[(i + 1) % pts.size]
+                drawLine(secondary.copy(alpha = 0.16f), pts[i], next, 1f)
+                drawCircle((if (i % 2 == 0) primary else tertiary).copy(alpha = 0.45f), 2.5.dp.toPx(), pts[i])
+            }
+        }
+        SciFiFieldLayer.DATA_RAIN -> {
+            val cols = particleCount.coerceIn(12, 24)
+            val gap = size.width / cols
+            for (i in 0 until cols) {
+                val x = i * gap + gap * 0.5f
+                val headY = ((phase + i * 0.17f) % 1f) * size.height
+                val tint = if (i % 2 == 0) primary else tertiary
                 drawLine(
-                    color = (if (i % 3 == 0) primary else secondary).copy(alpha = 0.2f),
-                    start = Offset(center.x + cos(ang).toFloat() * innerR, center.y + sin(ang).toFloat() * innerR),
-                    end = Offset(center.x + cos(ang).toFloat() * outerR, center.y + sin(ang).toFloat() * outerR),
-                    strokeWidth = if (i % 3 == 0) 2f else 1f,
+                    brush = Brush.verticalGradient(listOf(Color.Transparent, tint.copy(alpha = 0.28f)), startY = headY - 60f, endY = headY),
+                    start = Offset(x, headY - 60f),
+                    end = Offset(x, headY),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round,
                 )
             }
         }
     }
 }
 
-private fun DrawScope.drawSciFiCoreOrb(
-    mode: SciFiVisualMode,
+private fun DrawScope.drawProceduralCore(
+    emblem: SciFiCoreEmblem,
+    ringCount: Int,
+    orbitCount: Int,
     primary: Color,
     secondary: Color,
+    tertiary: Color,
     sweep: Float,
     fastSweep: Float,
     pulse: Float,
@@ -867,93 +879,85 @@ private fun DrawScope.drawSciFiCoreOrb(
 ) {
     val c = Offset(size.width / 2f, size.height / 2f)
     val baseR = size.minDimension / 2f
-    val pad1 = 8.dp.toPx()
-    val pad2 = 20.dp.toPx()
-    val s1 = Size(size.width - pad1 * 2, size.height - pad1 * 2)
-    val s2 = Size(size.width - pad2 * 2, size.height - pad2 * 2)
 
-    // Soft outer plasma halo
+    // Plasma halo
     drawCircle(
         color = primary.copy(alpha = 0.1f + 0.08f * pulse),
-        radius = baseR * (0.88f + 0.08f * pulse),
+        radius = baseR * (0.86f + 0.09f * pulse),
         center = c,
     )
 
-    // Outer dashed / segmented arc
-    for (i in 0 until 3) {
-        drawArc(
-            color = primary.copy(alpha = 0.85f),
-            startAngle = sweep + i * 120f,
-            sweepAngle = 72f,
-            useCenter = false,
-            topLeft = Offset(pad1, pad1),
-            size = s1,
-            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round),
-        )
-    }
-
-    // Counter-rotating inner orbital ring
-    if (status is UpdaterStatus.Downloading) {
-        drawArc(
-            color = secondary.copy(alpha = 0.25f),
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = Offset(pad2, pad2),
-            size = s2,
-            style = Stroke(width = 4.dp.toPx()),
-        )
-        drawArc(
-            color = secondary,
-            startAngle = -90f,
-            sweepAngle = status.progress * 360f,
-            useCenter = false,
-            topLeft = Offset(pad2, pad2),
-            size = s2,
-            style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round),
-        )
-    } else {
-        drawArc(
-            color = secondary.copy(alpha = 0.72f),
-            startAngle = -fastSweep,
-            sweepAngle = 115f,
-            useCenter = false,
-            topLeft = Offset(pad2, pad2),
-            size = s2,
-            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round),
-        )
-        drawArc(
-            color = secondary.copy(alpha = 0.45f),
-            startAngle = -fastSweep + 180f,
-            sweepAngle = 85f,
-            useCenter = false,
-            topLeft = Offset(pad2, pad2),
-            size = s2,
-            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round),
-        )
-    }
-
-    // Mode-specific geometric emblem
-    when (mode) {
-        SciFiVisualMode.CYBER_MATRIX, SciFiVisualMode.ORBITAL_CORE -> {
-            val hexPath = Path()
-            val hexR = baseR * 0.64f
-            for (i in 0 until 6) {
-                val ang = ((i * 60f) + sweep * 0.25f) * PI / 180.0
-                val pt = Offset(c.x + cos(ang).toFloat() * hexR, c.y + sin(ang).toFloat() * hexR)
-                if (i == 0) hexPath.moveTo(pt.x, pt.y) else hexPath.lineTo(pt.x, pt.y)
+    // Variable concentric counter-rotating rings
+    for (r in 0 until ringCount) {
+        val pad = (6 + r * 11).dp.toPx()
+        if (size.width - pad * 2 <= 40f) break
+        val rectSize = Size(size.width - pad * 2, size.height - pad * 2)
+        val tint = when (r % 3) { 0 -> primary; 1 -> secondary; else -> tertiary }
+        val dir = if (r % 2 == 0) 1f else -1f
+        val start = (if (r % 2 == 0) sweep else fastSweep) * dir + r * 42f
+        if (r == 1 && status is UpdaterStatus.Downloading) {
+            drawArc(tint.copy(alpha = 0.22f), 0f, 360f, false, Offset(pad, pad), rectSize, style = Stroke(4.dp.toPx()))
+            drawArc(tint, -90f, status.progress * 360f, false, Offset(pad, pad), rectSize, style = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round))
+        } else {
+            val segs = if (r == 0) 3 else 2
+            for (s in 0 until segs) {
+                drawArc(
+                    color = tint.copy(alpha = 0.78f - r * 0.1f),
+                    startAngle = start + s * (360f / segs),
+                    sweepAngle = (220f / segs),
+                    useCenter = false,
+                    topLeft = Offset(pad, pad),
+                    size = rectSize,
+                    style = Stroke(width = (3.4f - r * 0.4f).coerceAtLeast(1.4f).dp.toPx(), cap = StrokeCap.Round),
+                )
             }
-            hexPath.close()
-            drawPath(hexPath, color = primary.copy(alpha = 0.35f), style = Stroke(width = 1.5.dp.toPx()))
         }
-        else -> {
-            // Orbiting satellite beacon pips
-            val rSat = baseR - pad1
-            val a1 = (sweep * PI / 180.0)
-            val a2 = ((-fastSweep + 90f) * PI / 180.0)
-            drawCircle(Color.White, radius = 3.5.dp.toPx(), center = Offset(c.x + cos(a1).toFloat() * rSat, c.y + sin(a1).toFloat() * rSat))
-            drawCircle(secondary, radius = 3.dp.toPx(), center = Offset(c.x + cos(a2).toFloat() * (baseR - pad2), c.y + sin(a2).toFloat() * (baseR - pad2)))
+    }
+
+    // Core geometric emblem
+    val sides = when (emblem) {
+        SciFiCoreEmblem.HEX_REACTOR -> 6
+        SciFiCoreEmblem.DIAMOND_PRISM -> 4
+        SciFiCoreEmblem.OCTA_SHIELD -> 8
+        SciFiCoreEmblem.IRIS_APERTURE -> 5
+        else -> 0
+    }
+    if (sides > 0) {
+        val path = Path()
+        val rr = baseR * 0.62f
+        for (i in 0 until sides) {
+            val ang = ((i * (360f / sides)) + sweep * 0.25f) * PI / 180.0
+            val pt = Offset(c.x + cos(ang).toFloat() * rr, c.y + sin(ang).toFloat() * rr)
+            if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
         }
+        path.close()
+        drawPath(path, color = tertiary.copy(alpha = 0.42f), style = Stroke(width = 1.6.dp.toPx()))
+    } else if (emblem == SciFiCoreEmblem.PULSAR_STAR || emblem == SciFiCoreEmblem.TURBINE_RING) {
+        val blades = if (emblem == SciFiCoreEmblem.PULSAR_STAR) 8 else 6
+        for (i in 0 until blades) {
+            val ang = ((i * (360f / blades)) + fastSweep * 0.5f) * PI / 180.0
+            val rIn = baseR * 0.52f
+            val rOut = baseR * (0.68f + 0.08f * pulse)
+            drawLine(
+                color = tertiary.copy(alpha = 0.48f),
+                start = Offset(c.x + cos(ang).toFloat() * rIn, c.y + sin(ang).toFloat() * rIn),
+                end = Offset(c.x + cos(ang).toFloat() * rOut, c.y + sin(ang).toFloat() * rOut),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+
+    // Dynamic orbiting satellite beacons
+    for (o in 0 until orbitCount) {
+        val orbR = baseR - (8 + (o % 2) * 14).dp.toPx()
+        val ang = ((if (o % 2 == 0) sweep else -fastSweep) + o * (360f / orbitCount)) * PI / 180.0
+        val tint = if (o == 0) Color.White else if (o % 2 == 0) primary else tertiary
+        drawCircle(
+            color = tint,
+            radius = (3.4f - (o % 2) * 0.7f).dp.toPx(),
+            center = Offset(c.x + cos(ang).toFloat() * orbR, c.y + sin(ang).toFloat() * orbR),
+        )
     }
 }
 

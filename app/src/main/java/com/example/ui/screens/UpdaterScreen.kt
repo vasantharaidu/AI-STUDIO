@@ -74,11 +74,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,11 +104,12 @@ import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.UpdaterStatus
 import com.example.data.model.UpdaterUiState
+import com.example.core.SciFiVisualGenerator
+import com.example.core.SciFiVisualStore
 import com.example.ui.components.AvatarActionButton
 import com.example.ui.components.BeginnerFeedbackBanner
 import com.example.ui.components.GitHubFeedbackAction
 import com.example.ui.components.SciFiInstallDeck
-import com.example.ui.components.SciFiInstallPresets
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.CyanSpark
 import com.example.ui.theme.EmeraldSync
@@ -130,8 +134,65 @@ fun UpdaterScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val visualStore = remember(context) { SciFiVisualStore(context) }
+    val creatorCredit = remember(userDisplayName) {
+        userDisplayName?.trim()?.substringBefore("@")?.takeIf { it.isNotBlank() } ?: "vasantharaidu"
+    }
+    val updateKey = remember(state.releases, state.latestRepoCommitSha) {
+        state.releases.firstOrNull()?.tagName?.takeIf { it.isNotBlank() }
+            ?: state.latestRepoCommitSha?.take(7)?.takeIf { it.isNotBlank() }
+            ?: "v${BuildConfig.VERSION_NAME}"
+    }
+    val releaseSummary = remember(state.releases, state.latestRepoCommitMessage) {
+        state.releases.firstOrNull()?.body?.take(220)
+            ?: state.latestRepoCommitMessage.orEmpty()
+    }
+
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0 = App Updates, 1 = GitHub Updates
-    var scifiPreset by remember { mutableStateOf(SciFiInstallPresets.pickNextPreset(context)) }
+    var scifiBlueprint by remember(updateKey, creatorCredit) {
+        mutableStateOf(
+            visualStore.getBlueprintForUpdate(updateKey)
+                ?: SciFiVisualGenerator.localSeedBlueprint(updateKey, creatorCredit)
+        )
+    }
+    var isGeneratingVisual by remember { mutableStateOf(false) }
+    var visualError by remember { mutableStateOf<String?>(null) }
+
+    fun synthesizeFreshVisual(forceNew: Boolean) {
+        if (isGeneratingVisual) return
+        if (!forceNew && visualStore.getBlueprintForUpdate(updateKey)?.generatedByAi == true) return
+        scope.launch {
+            isGeneratingVisual = true
+            visualError = null
+            SciFiVisualGenerator.generateWithAi(
+                updateKey = updateKey,
+                releaseSummary = releaseSummary,
+                avoidCodenames = visualStore.getSeenCodenames(),
+                creatorName = creatorCredit,
+                generationIndex = visualStore.getGenerationCount(),
+            ).onSuccess { fresh ->
+                visualStore.saveBlueprint(fresh)
+                scifiBlueprint = fresh
+                isGeneratingVisual = false
+            }.onFailure { err ->
+                visualError = err.localizedMessage ?: "Couldn't generate AI visual right now."
+                isGeneratingVisual = false
+            }
+        }
+    }
+
+    // Automatically synthesize a brand-new AI sci-fi visual whenever a new update version/commit arrives
+    LaunchedEffect(updateKey) {
+        val saved = visualStore.getBlueprintForUpdate(updateKey)
+        if (saved != null) {
+            scifiBlueprint = saved
+        } else {
+            scifiBlueprint = SciFiVisualGenerator.localSeedBlueprint(updateKey, creatorCredit)
+            synthesizeFreshVisual(forceNew = false)
+        }
+    }
+
     var repoDraft by remember(state.repoFullName) { mutableStateOf(state.repoFullName) }
     val matchingRepo = remember(connectedRepos, repoDraft) {
         connectedRepos.firstOrNull { it.fullName.equals(repoDraft.trim(), ignoreCase = true) }
@@ -230,15 +291,15 @@ fun UpdaterScreen(
         }
 
         if (subTab == 0) {
-            // --- SCI-FI FUTURISTIC APP UPDATES & INSTALL VIEW ---
+            // --- AI-GENERATED PROCEDURAL SCI-FI APP UPDATES & INSTALL VIEW ---
             item {
                 SciFiInstallDeck(
-                    preset = scifiPreset,
+                    blueprint = scifiBlueprint,
+                    isGeneratingVisual = isGeneratingVisual,
+                    visualError = visualError,
                     status = state.status,
                     lastCheckedMs = state.lastCheckedMs,
-                    onShuffleLook = {
-                        scifiPreset = SciFiInstallPresets.nextAfter(scifiPreset, context)
-                    },
+                    onGenerateNewLook = { synthesizeFreshVisual(forceNew = true) },
                     onCheckNow = { viewModel.saveAndCheckRepo(repoDraft) },
                     onDownload = { release -> viewModel.downloadAndPrepareUpdate(context, release) },
                     onCancelDownload = viewModel::cancelDownload,
