@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,19 +39,28 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.AlertDialog
@@ -84,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.core.ProjectIsolationConfig
+import com.example.core.StudioCodeExporter
 import com.example.core.ensureAppCheckDebugTokenGenerated
 import com.example.core.getFirebaseProjectId
 import com.example.core.getStoredAppCheckDebugToken
@@ -124,8 +138,15 @@ fun BuildScreen(
     var showModelSheet by remember { mutableStateOf(false) }
     var showRunSettingsSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showGetCodeSheet by remember { mutableStateOf(false) }
+    var showCompareSheet by remember { mutableStateOf(false) }
+    var editingBubble by remember { mutableStateOf<ChatBubbleItem?>(null) }
     var pendingCodeBlock by remember { mutableStateOf<ExtractedCodeBlock?>(null) }
     var pendingSaveAllBlocks by remember { mutableStateOf<List<ExtractedCodeBlock>?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.loadCachedWebCatalog(context)
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -141,6 +162,35 @@ fun BuildScreen(
         if (uri != null) {
             viewModel.attachFileUri(context, uri)
         }
+    }
+
+    val voiceInputLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotBlank()) {
+                val combined = if (state.promptDraft.isBlank()) spoken else "${state.promptDraft.trim()} $spoken"
+                viewModel.updatePromptDraft(combined)
+            }
+        }
+    }
+
+    fun sharePlainText(subject: String, body: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        context.startActivity(Intent.createChooser(intent, subject))
+    }
+
+    val estimatedTokens = remember(state.systemInstruction, state.messages, state.promptDraft, state.attachedFiles) {
+        StudioCodeExporter.estimateSessionTokens(state)
     }
 
     LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text?.length) {
@@ -173,13 +223,39 @@ fun BuildScreen(
                     )
                     Spacer(Modifier.weight(1f))
                     IconButton(
+                        onClick = { showCompareSheet = true },
+                        modifier = Modifier.testTag("compare_models_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CompareArrows,
+                            contentDescription = "Compare two models",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = { showGetCodeSheet = true },
+                        modifier = Modifier.testTag("get_code_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Code,
+                            contentDescription = "Get code snippet",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
                         onClick = { showRunSettingsSheet = true },
                         modifier = Modifier.testTag("run_settings_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
                             contentDescription = stringResource(R.string.build_run_settings),
-                            tint = if (state.outputMode == OutputMode.JSON || state.systemInstruction.isNotBlank()) {
+                            tint = if (
+                                state.outputMode == OutputMode.JSON ||
+                                state.systemInstruction.isNotBlank() ||
+                                state.enableGoogleSearch ||
+                                state.enableUrlContext ||
+                                state.enableCodeExecution
+                            ) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -260,6 +336,24 @@ fun BuildScreen(
                         modifier = Modifier.weight(1f),
                     )
                     if (state.messages.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                val md = StudioCodeExporter.formatSessionAsMarkdown(
+                                    title = state.sessionTitle,
+                                    modelBadge = state.selectedModel.shortBadge,
+                                    messages = state.messages,
+                                )
+                                sharePlainText(state.sessionTitle, md)
+                            },
+                            modifier = Modifier.testTag("export_session_md_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = "Export session as Markdown",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         TextButton(
                             onClick = { viewModel.saveCurrentSession() },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -280,6 +374,43 @@ fun BuildScreen(
                                 modifier = Modifier.size(19.dp),
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Self-Check Approval Gate Banner (only shown when new web AI Studio models await user approval)
+        if (state.catalogSync.pendingApprovalModels.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pending_approval_banner"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Verified,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "${state.catalogSync.pendingApprovalModels.size} new web model(s) awaiting approval",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { showModelSheet = true }) {
+                        Text("Review")
+                    }
+                    TextButton(onClick = { viewModel.approvePendingCatalogUpdates(context) }) {
+                        Text("Approve")
                     }
                 }
             }
@@ -571,6 +702,8 @@ fun BuildScreen(
                             onSaveCode = { block -> pendingCodeBlock = block },
                             onSaveAllCode = { blocks -> pendingSaveAllBlocks = blocks },
                             onRetry = { viewModel.retryLastPrompt() },
+                            onEditUserBubble = { editingBubble = bubble },
+                            onDeleteBubble = { viewModel.deleteTurn(bubble.id) },
                             onOpenSettings = onOpenSettings,
                         )
                     }
@@ -691,6 +824,36 @@ fun BuildScreen(
                     }
                     item {
                         FilterChip(
+                            selected = state.enableGoogleSearch,
+                            onClick = { viewModel.toggleGoogleSearch() },
+                            enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
+                            leadingIcon = { Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Search") },
+                            modifier = Modifier.testTag("composer_search_chip"),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = state.enableUrlContext,
+                            onClick = { viewModel.toggleUrlContext() },
+                            enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
+                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("URL") },
+                            modifier = Modifier.testTag("composer_url_chip"),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = state.enableCodeExecution,
+                            onClick = { viewModel.toggleCodeExecution() },
+                            enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
+                            leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Code") },
+                            modifier = Modifier.testTag("composer_code_chip"),
+                        )
+                    }
+                    item {
+                        FilterChip(
                             selected = false,
                             onClick = { onOpenStudioHub(1) },
                             leadingIcon = { Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(15.dp)) },
@@ -706,40 +869,25 @@ fun BuildScreen(
                         )
                     }
                     item {
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                viewModel.loadCustomPrompt(
-                                    title = "App Design Blueprint",
-                                    promptText = "Design a polished Material 3 Jetpack Compose UI layout for my app: screen hierarchy, navigation structure, color tokens, typography pairing, empty/loading/error states, and reusable card components.",
-                                )
-                            },
-                            label = { Text("App Design") },
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                viewModel.loadCustomPrompt(
-                                    title = "Full Architecture",
-                                    promptText = "Create a complete Kotlin MVVM architecture blueprint for my app: @Keep data models, free-tier database schema & security rules, Repository, ViewModel with StateFlow, and Navigation routes.",
-                                )
-                            },
-                            label = { Text("Architecture") },
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                viewModel.loadCustomPrompt(
-                                    title = "Suggest App Idea",
-                                    promptText = "Suggest 3 unique, practical mobile app ideas that can launch on free-tier cloud services (Firestore Spark, Supabase Free, or Room). For each, include core screens, monetization path, and standout UX twist.",
-                                )
-                            },
-                            label = { Text("Suggest Idea") },
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .testTag("live_token_badge"),
+                        ) {
+                            Text(
+                                text = if (state.lastTotalTokens != null && state.lastTotalTokens > 0) {
+                                    "~$estimatedTokens est · ${state.lastTotalTokens} tok"
+                                } else {
+                                    "~$estimatedTokens tok"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
                     }
                 }
 
@@ -801,7 +949,28 @@ fun BuildScreen(
 
                     Spacer(Modifier.width(4.dp))
 
-                    if (state.promptDraft.isNotBlank() && !state.isGenerating) {
+                    if (state.promptDraft.isBlank() && !state.isGenerating) {
+                        IconButton(
+                            onClick = {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your prompt for Studio Mobile")
+                                }
+                                try {
+                                    voiceInputLauncher.launch(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    viewModel.showMessage("Voice dictation is not available on this device.")
+                                }
+                            },
+                            modifier = Modifier.testTag("voice_input_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Mic,
+                                contentDescription = "Voice to prompt",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else if (state.promptDraft.isNotBlank() && !state.isGenerating) {
                         IconButton(
                             onClick = { viewModel.enhancePromptDraft() },
                             enabled = !state.isEnhancingPrompt,
@@ -857,8 +1026,12 @@ fun BuildScreen(
         ModelSelectorSheet(
             selectedModel = state.selectedModel,
             thinkingOption = state.thinkingOption,
+            catalogSync = state.catalogSync,
             onSelectModel = viewModel::selectModel,
             onSelectThinking = viewModel::selectThinkingOption,
+            onRunSelfCheck = { viewModel.runWebAiStudioSelfCheck(context) },
+            onApprovePending = { viewModel.approvePendingCatalogUpdates(context) },
+            onDismissPending = { viewModel.dismissPendingCatalogUpdates(context) },
             onDismiss = { showModelSheet = false },
         )
     }
@@ -866,6 +1039,12 @@ fun BuildScreen(
     if (showRunSettingsSheet) {
         RunSettingsSheet(
             state = state,
+            onApplyPreset = viewModel::applyRunPreset,
+            onToggleGoogleSearch = viewModel::toggleGoogleSearch,
+            onToggleUrlContext = viewModel::toggleUrlContext,
+            onToggleCodeExecution = viewModel::toggleCodeExecution,
+            onSelectImageAspect = viewModel::setImageAspectRatio,
+            onSelectImageSize = viewModel::setImageSize,
             onSystemInstructionChange = viewModel::updateSystemInstruction,
             onTemperatureChange = viewModel::updateTemperature,
             onTopPChange = viewModel::updateTopP,
@@ -874,6 +1053,62 @@ fun BuildScreen(
             onAddSchemaField = viewModel::addSchemaField,
             onRemoveSchemaField = viewModel::removeSchemaField,
             onDismiss = { showRunSettingsSheet = false },
+        )
+    }
+
+    if (showGetCodeSheet) {
+        GetCodeSheet(
+            state = state,
+            onCopy = { code ->
+                clipboard.setText(AnnotatedString(code))
+                viewModel.showMessage("Code snippet copied")
+            },
+            onShare = { code -> sharePlainText("Gemini Code Snippet", code) },
+            onDismiss = { showGetCodeSheet = false },
+        )
+    }
+
+    if (showCompareSheet) {
+        CompareModelsSheet(
+            compareState = state.compareState,
+            availableModels = viewModel.allAvailableModels(),
+            initialPrompt = state.promptDraft.ifBlank { state.messages.lastOrNull { it.role == "user" }?.text.orEmpty() },
+            onSelectLeftModel = viewModel::setCompareLeftModel,
+            onSelectRightModel = viewModel::setCompareRightModel,
+            onRunCompare = viewModel::runModelCompare,
+            onAdoptWinner = viewModel::adoptCompareWinner,
+            onDismiss = { showCompareSheet = false },
+        )
+    }
+
+    editingBubble?.let { target ->
+        var editText by remember(target.id) { mutableStateOf(target.text) }
+        AlertDialog(
+            onDismissRequest = { editingBubble = null },
+            title = { Text("Edit & Re-run Prompt") },
+            text = {
+                OutlinedTextField(
+                    value = editText,
+                    onValueChange = { editText = it },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.editAndRerunUserTurn(target.id, editText)
+                        editingBubble = null
+                    },
+                    enabled = editText.isNotBlank() && !state.isGenerating,
+                ) {
+                    Text("Re-run")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBubble = null }) { Text("Cancel") }
+            },
         )
     }
 
@@ -920,6 +1155,7 @@ fun BuildScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatBubbleCard(
     bubble: ChatBubbleItem,
@@ -928,6 +1164,8 @@ private fun ChatBubbleCard(
     onSaveCode: (ExtractedCodeBlock) -> Unit,
     onSaveAllCode: (List<ExtractedCodeBlock>) -> Unit,
     onRetry: () -> Unit,
+    onEditUserBubble: () -> Unit = {},
+    onDeleteBubble: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
 ) {
     val isUser = bubble.role == "user"
@@ -1020,6 +1258,29 @@ private fun ChatBubbleCard(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
+                        Row(
+                            horizontalArrangement = Arrangement.End,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                        ) {
+                            IconButton(onClick = onEditUserBubble) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit and re-run prompt",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            IconButton(onClick = onDeleteBubble) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Delete message",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
                     bubble.isError -> {
                         val isAppCheckError = remember(bubble.text) {
@@ -1137,11 +1398,51 @@ private fun ChatBubbleCard(
                         }
                     }
                     else -> {
+                        bubble.generatedBitmap?.let { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Generated image",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                            )
+                        }
                         RichMarkdownMessage(
                             text = bubble.text,
                             onCopyCode = onCopyCode,
                             onSaveCode = onSaveCode,
                         )
+                        if (bubble.groundingSources.isNotEmpty()) {
+                            val uriHandler = LocalUriHandler.current
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Sources (Google Search)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                bubble.groundingSources.take(6).forEach { src ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { runCatching { uriHandler.openUri(src.uri) } },
+                                        leadingIcon = { Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = {
+                                            Text(
+                                                text = src.title.ifBlank { src.domain }.take(28),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         if (!bubble.isStreaming) {
                             val codeBlocks = remember(bubble.text) { StarterCatalog.extractCodeBlocks(bubble.text) }
                             Row(

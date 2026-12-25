@@ -23,11 +23,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -51,16 +58,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.WebCatalogSyncState
 import com.example.data.model.ExtractedCodeBlock
 import com.example.data.model.GeminiModelSpec
+import com.example.data.model.ImageAspectOption
+import com.example.data.model.ImageSizeOption
 import com.example.data.model.OutputMode
 import com.example.data.model.ProjectStack
 import com.example.data.model.PromptSession
+import com.example.data.model.RunPresetSpec
 import com.example.data.model.SchemaFieldType
 import com.example.data.model.StudioProject
 import com.example.data.model.ThinkingOption
 import com.example.data.repository.StarterCatalog
 import com.example.ui.state.BuildUiState
+import com.example.ui.theme.EmeraldSync
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -68,8 +80,12 @@ import kotlin.math.roundToInt
 fun ModelSelectorSheet(
     selectedModel: GeminiModelSpec,
     thinkingOption: ThinkingOption,
+    catalogSync: WebCatalogSyncState,
     onSelectModel: (GeminiModelSpec) -> Unit,
     onSelectThinking: (ThinkingOption) -> Unit,
+    onRunSelfCheck: () -> Unit,
+    onApprovePending: () -> Unit,
+    onDismissPending: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -82,6 +98,8 @@ fun ModelSelectorSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
         ) {
@@ -91,78 +109,144 @@ fun ModelSelectorSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Choose intelligence vs speed. Transient errors automatically fail over to Flash-Lite.",
+                text = "All latest text, reasoning, and Nano Banana image models — plus live self-checks for new web AI Studio releases.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            GeminiModelSpec.AVAILABLE_MODELS.forEach { spec ->
-                val isSelected = spec.modelId == selectedModel.modelId
-                Surface(
-                    onClick = { onSelectModel(spec) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            // Self-Check & Approval Card for Web AI Studio Updates
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (catalogSync.pendingApprovalModels.isNotEmpty()) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (catalogSync.pendingApprovalModels.isNotEmpty()) {
+                        MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
+                        MaterialTheme.colorScheme.outlineVariant
                     },
-                    border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("model_option_${spec.modelId}"),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("web_catalog_self_check_card"),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(12.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(14.dp),
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (catalogSync.pendingApprovalModels.isNotEmpty()) Icons.Outlined.Verified else Icons.Outlined.Public,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = spec.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                ) {
-                                    Text(
-                                        text = spec.latencyTier,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = spec.tagline,
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "Web AI Studio Sync & Self-Check",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = catalogSync.lastCheckNote
+                                    ?: "Checks Firebase AI Logic feed; waits for your approval before activating.",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = spec.modelId,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                            )
                         }
-                        if (isSelected) {
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.Outlined.CheckCircle,
-                                contentDescription = "Selected",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
-                            )
+                        OutlinedButton(
+                            onClick = onRunSelfCheck,
+                            enabled = !catalogSync.isSyncing,
+                            modifier = Modifier.testTag("self_check_models_button"),
+                        ) {
+                            if (catalogSync.isSyncing) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                            } else {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Check")
+                            }
                         }
                     }
+
+                    if (catalogSync.pendingApprovalModels.isNotEmpty()) {
+                        Text(
+                            text = "Ready for your approval: " + catalogSync.pendingApprovalModels.joinToString(", ") { it.modelId },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Button(
+                                onClick = onApprovePending,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("approve_pending_models_button"),
+                            ) {
+                                Text("Approve & Add (${catalogSync.pendingApprovalModels.size})")
+                            }
+                            OutlinedButton(
+                                onClick = onDismissPending,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("dismiss_pending_models_button"),
+                            ) {
+                                Text("Skip")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "Text, Code & Reasoning",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            GeminiModelSpec.GENERAL_MODELS.forEach { spec ->
+                ModelSpecCard(
+                    spec = spec,
+                    isSelected = spec.modelId == selectedModel.modelId,
+                    onClick = { onSelectModel(spec) },
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Image Studio (Nano Banana)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            GeminiModelSpec.IMAGE_MODELS.forEach { spec ->
+                ModelSpecCard(
+                    spec = spec,
+                    isSelected = spec.modelId == selectedModel.modelId,
+                    onClick = { onSelectModel(spec) },
+                )
+            }
+
+            if (catalogSync.syncedModels.isNotEmpty()) {
+                Text(
+                    text = "Approved from Web AI Studio (${catalogSync.syncedModels.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = EmeraldSync,
+                )
+                catalogSync.syncedModels.forEach { spec ->
+                    ModelSpecCard(
+                        spec = spec,
+                        isSelected = spec.modelId == selectedModel.modelId,
+                        onClick = { onSelectModel(spec) },
+                    )
                 }
             }
 
@@ -209,10 +293,90 @@ fun ModelSelectorSheet(
     }
 }
 
+@Composable
+private fun ModelSpecCard(
+    spec: GeminiModelSpec,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("model_option_${spec.modelId}"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = spec.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ) {
+                        Text(
+                            text = spec.latencyTier,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (spec.isSyncedFromWeb) EmeraldSync else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = spec.tagline,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = spec.modelId,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                )
+            }
+            if (isSelected) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RunSettingsSheet(
     state: BuildUiState,
+    onApplyPreset: (RunPresetSpec) -> Unit,
+    onToggleGoogleSearch: () -> Unit,
+    onToggleUrlContext: () -> Unit,
+    onToggleCodeExecution: () -> Unit,
+    onSelectImageAspect: (ImageAspectOption) -> Unit,
+    onSelectImageSize: (ImageSizeOption) -> Unit,
     onSystemInstructionChange: (String) -> Unit,
     onTemperatureChange: (Float) -> Unit,
     onTopPChange: (Float) -> Unit,
@@ -236,7 +400,7 @@ fun RunSettingsSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .heightIn(max = 680.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
@@ -246,6 +410,106 @@ fun RunSettingsSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+
+            // 1-Tap AI Studio Presets
+            Text(
+                text = "Quick Presets",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                GeminiModelSpec.RUN_PRESETS.forEach { preset ->
+                    FilterChip(
+                        selected = state.systemInstruction == preset.systemInstruction &&
+                            state.outputMode == preset.outputMode,
+                        onClick = { onApplyPreset(preset) },
+                        label = { Text(preset.label) },
+                        modifier = Modifier.testTag("run_preset_${preset.id}"),
+                    )
+                }
+            }
+
+            // AI Studio Tools & Grounding
+            Text(
+                text = "Tools & Grounding",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = state.enableGoogleSearch,
+                    onClick = onToggleGoogleSearch,
+                    enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
+                    leadingIcon = { Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Google Search") },
+                    modifier = Modifier.testTag("tool_google_search_chip"),
+                )
+                FilterChip(
+                    selected = state.enableUrlContext,
+                    onClick = onToggleUrlContext,
+                    enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
+                    leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("URL Context") },
+                    modifier = Modifier.testTag("tool_url_context_chip"),
+                )
+                FilterChip(
+                    selected = state.enableCodeExecution,
+                    onClick = onToggleCodeExecution,
+                    enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
+                    leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Code Execution") },
+                    modifier = Modifier.testTag("tool_code_exec_chip"),
+                )
+            }
+            if (state.outputMode == OutputMode.JSON) {
+                Text(
+                    text = "Tools are paused while Structured JSON mode is active.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // Image Studio (Nano Banana) settings
+            if (state.selectedModel.isImageModel) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp),
+                    ) {
+                        Text("Image Studio Output", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        Text("Aspect Ratio", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ImageAspectOption.entries.forEach { opt ->
+                                FilterChip(
+                                    selected = state.imageAspectRatio == opt,
+                                    onClick = { onSelectImageAspect(opt) },
+                                    label = { Text(opt.label) },
+                                )
+                            }
+                        }
+                        Text("Resolution", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ImageSizeOption.entries.forEach { sz ->
+                                FilterChip(
+                                    selected = state.imageSize == sz,
+                                    onClick = { onSelectImageSize(sz) },
+                                    label = { Text(sz.label) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // Output mode toggle
             Text(
@@ -396,6 +660,45 @@ fun RunSettingsSheet(
                 range = 512f..8192f,
                 onValueChange = { onMaxTokensChange((it / 256f).roundToInt() * 256) },
             )
+
+            // Live Web AI Studio Parity Checklist
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(12.dp),
+                ) {
+                    Text(
+                        text = "AI Studio Mobile Parity (${state.catalogSync.webFeatures.size} live features)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = EmeraldSync,
+                    )
+                    state.catalogSync.webFeatures.forEach { feat ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = feat.status,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (feat.status == "NEW") MaterialTheme.colorScheme.primary else EmeraldSync,
+                            )
+                            Text(
+                                text = feat.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
 
             Button(
                 onClick = onDismiss,

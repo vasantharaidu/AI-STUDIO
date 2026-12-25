@@ -10,14 +10,18 @@ import com.example.core.AppDatabaseMode
 import com.example.core.PreferencesStore
 import com.example.core.ProjectIsolationConfig
 import com.example.core.ProjectIsolationStore
+import com.example.core.StudioCatalogSync
 import com.example.data.model.ExtractedCodeBlock
 import com.example.data.model.GeminiModelSpec
+import com.example.data.model.ImageAspectOption
+import com.example.data.model.ImageSizeOption
 import com.example.data.model.JsonSchemaField
 import com.example.data.model.OutputMode
 import com.example.data.model.ProjectFile
 import com.example.data.model.ProjectStack
 import com.example.data.model.PromptSession
 import com.example.data.model.PromptTemplate
+import com.example.data.model.RunPresetSpec
 import com.example.data.model.SchemaFieldType
 import com.example.data.model.SessionMessage
 import com.example.data.model.StudioProject
@@ -34,6 +38,7 @@ import com.example.ui.state.AttachedImage
 import com.example.ui.state.BuildUiState
 import com.example.ui.state.ChatBubbleItem
 import com.example.ui.state.CoachSuggestion
+import com.example.ui.state.CompareSlotState
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -185,6 +190,112 @@ class StudioViewModel(
     fun updateOutputMode(mode: OutputMode) {
         _buildState.update { it.copy(outputMode = mode) }
     }
+
+    fun toggleGoogleSearch() {
+        _buildState.update { it.copy(enableGoogleSearch = !it.enableGoogleSearch) }
+    }
+
+    fun toggleUrlContext() {
+        _buildState.update { it.copy(enableUrlContext = !it.enableUrlContext) }
+    }
+
+    fun toggleCodeExecution() {
+        _buildState.update { it.copy(enableCodeExecution = !it.enableCodeExecution) }
+    }
+
+    fun setImageAspectRatio(option: ImageAspectOption) {
+        _buildState.update { it.copy(imageAspectRatio = option) }
+    }
+
+    fun setImageSize(option: ImageSizeOption) {
+        _buildState.update { it.copy(imageSize = option) }
+    }
+
+    fun applyRunPreset(preset: RunPresetSpec) {
+        val spec = GeminiModelSpec.byId(preset.modelId, _buildState.value.catalogSync.syncedModels)
+        _buildState.update { cur ->
+            val safeThinking = if (preset.thinking in spec.supportedThinkingLevels) {
+                preset.thinking
+            } else {
+                spec.defaultThinkingLevel
+            }
+            cur.copy(
+                selectedModel = spec,
+                thinkingOption = safeThinking,
+                temperature = preset.temperature,
+                topP = preset.topP,
+                outputMode = preset.outputMode,
+                enableGoogleSearch = preset.enableSearch,
+                enableUrlContext = preset.enableUrlContext,
+                enableCodeExecution = preset.enableCodeExec,
+                systemInstruction = preset.systemInstruction,
+                statusSnackbar = "Applied \"${preset.label}\" preset",
+            )
+        }
+    }
+
+    fun loadCachedWebCatalog(context: Context) {
+        val cached = StudioCatalogSync.loadCached(context)
+        _buildState.update { it.copy(catalogSync = cached) }
+    }
+
+    fun runWebAiStudioSelfCheck(context: Context, customCatalogUrl: String? = null) {
+        if (_buildState.value.catalogSync.isSyncing) return
+        viewModelScope.launch {
+            _buildState.update { cur ->
+                cur.copy(catalogSync = cur.catalogSync.copy(isSyncing = true, lastError = null))
+            }
+            val result = StudioCatalogSync.syncFromWeb(
+                context = context,
+                currentState = _buildState.value.catalogSync,
+                customCatalogUrl = customCatalogUrl,
+            )
+            result.onSuccess { updated ->
+                _buildState.update { cur ->
+                    cur.copy(
+                        catalogSync = updated,
+                        statusSnackbar = if (updated.pendingApprovalModels.isNotEmpty()) {
+                            "Self-check found ${updated.pendingApprovalModels.size} new model(s) — tap Review to approve."
+                        } else {
+                            updated.lastCheckNote ?: "Self-check complete."
+                        },
+                    )
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Couldn't reach web AI Studio feed."
+                _buildState.update { cur ->
+                    cur.copy(
+                        catalogSync = cur.catalogSync.copy(isSyncing = false, lastError = msg),
+                        statusSnackbar = "Self-check error: $msg",
+                    )
+                }
+            }
+        }
+    }
+
+    fun approvePendingCatalogUpdates(context: Context) {
+        val updated = StudioCatalogSync.approvePending(context, _buildState.value.catalogSync)
+        _buildState.update { cur ->
+            cur.copy(
+                catalogSync = updated,
+                statusSnackbar = updated.lastCheckNote ?: "Approved new models.",
+            )
+        }
+    }
+
+    fun dismissPendingCatalogUpdates(context: Context) {
+        val updated = StudioCatalogSync.dismissPending(context, _buildState.value.catalogSync)
+        _buildState.update { cur ->
+            cur.copy(
+                catalogSync = updated,
+                statusSnackbar = updated.lastCheckNote ?: "Skipped pending updates.",
+            )
+        }
+    }
+
+    fun allAvailableModels(): List<GeminiModelSpec> =
+        (GeminiModelSpec.AVAILABLE_MODELS + _buildState.value.catalogSync.syncedModels)
+            .distinctBy { it.modelId }
 
     fun addSchemaField(name: String, type: SchemaFieldType, description: String, required: Boolean) {
         val cleanName = name.trim().replace(Regex("[^a-zA-Z0-9_]"), "")
@@ -420,7 +531,47 @@ class StudioViewModel(
             maxOutputTokens = state.maxOutputTokens,
             outputMode = state.outputMode,
             schemaFields = state.schemaFields,
+            enableGoogleSearch = state.enableGoogleSearch,
+            enableUrlContext = state.enableUrlContext,
+            enableCodeExecution = state.enableCodeExecution,
         )
+
+        if (state.selectedModel.isImageModel) {
+            activeGenerationJob = viewModelScope.launch {
+                val res = geminiRepository.generateImage(
+                    modelSpec = state.selectedModel,
+                    promptText = promptText,
+                    attachedBitmaps = images.map { it.bitmap },
+                    aspectRatio = state.imageAspectRatio,
+                    imageSize = state.imageSize,
+                )
+                res.onSuccess { imgResult ->
+                    _buildState.update { cur ->
+                        cur.copy(
+                            isGenerating = false,
+                            messages = cur.messages.map { msg ->
+                                if (msg.id == modelBubbleId) {
+                                    msg.copy(
+                                        text = imgResult.captionText.ifBlank {
+                                            "Generated with ${GeminiModelSpec.byId(imgResult.modelIdUsed).displayName} (${state.imageAspectRatio.label}, ${state.imageSize.label})"
+                                        },
+                                        modelId = imgResult.modelIdUsed,
+                                        latencyMs = imgResult.latencyMs,
+                                        generatedBitmap = imgResult.bitmap,
+                                        isStreaming = false,
+                                        isError = false,
+                                    )
+                                } else msg
+                            },
+                        )
+                    }
+                }.onFailure { err ->
+                    val rawMsg = err.localizedMessage ?: err.message ?: "Image generation failed."
+                    markBubbleError(modelBubbleId, rawMsg)
+                }
+            }
+            return
+        }
 
         activeGenerationJob = viewModelScope.launch {
             val accumulator = StringBuilder()
@@ -463,12 +614,14 @@ class StudioViewModel(
                             _buildState.update { cur ->
                                 cur.copy(
                                     isGenerating = false,
+                                    lastTotalTokens = event.totalTokens ?: cur.lastTotalTokens,
                                     messages = cur.messages.map { msg ->
                                         if (msg.id == modelBubbleId) {
                                             msg.copy(
                                                 text = finalBody,
                                                 modelId = event.modelIdUsed,
                                                 latencyMs = event.latencyMs,
+                                                groundingSources = event.groundingSources,
                                                 isStreaming = false,
                                                 isError = emptyErr,
                                             )
@@ -548,6 +701,150 @@ class StudioViewModel(
             cur.copy(messages = withoutLastUser)
         }
         sendPrompt(overridePrompt = lastUser.text)
+    }
+
+    fun editAndRerunUserTurn(bubbleId: String, newText: String) {
+        val cleaned = newText.trim()
+        if (cleaned.isEmpty() || _buildState.value.isGenerating) return
+        _buildState.update { cur ->
+            val idx = cur.messages.indexOfFirst { it.id == bubbleId }
+            val trimmed = if (idx >= 0) cur.messages.take(idx) else cur.messages
+            cur.copy(messages = trimmed)
+        }
+        sendPrompt(overridePrompt = cleaned)
+    }
+
+    fun deleteTurn(bubbleId: String) {
+        _buildState.update { cur ->
+            cur.copy(messages = cur.messages.filterNot { it.id == bubbleId })
+        }
+    }
+
+    fun setCompareLeftModel(spec: GeminiModelSpec) {
+        _buildState.update { cur ->
+            cur.copy(compareState = cur.compareState.copy(left = cur.compareState.left.copy(model = spec)))
+        }
+    }
+
+    fun setCompareRightModel(spec: GeminiModelSpec) {
+        _buildState.update { cur ->
+            cur.copy(compareState = cur.compareState.copy(right = cur.compareState.right.copy(model = spec)))
+        }
+    }
+
+    fun runModelCompare(prompt: String) {
+        val clean = prompt.trim()
+        if (clean.isEmpty() || _buildState.value.compareState.isRunning) return
+        val curState = _buildState.value
+        val leftSpec = curState.compareState.left.model
+        val rightSpec = curState.compareState.right.model
+
+        _buildState.update { cur ->
+            cur.copy(
+                compareState = cur.compareState.copy(
+                    prompt = clean,
+                    isRunning = true,
+                    left = CompareSlotState(model = leftSpec, isLoading = true),
+                    right = CompareSlotState(model = rightSpec, isLoading = true),
+                )
+            )
+        }
+
+        fun launchSlot(spec: GeminiModelSpec, isLeft: Boolean) {
+            viewModelScope.launch {
+                val buf = StringBuilder()
+                val params = GenerationParams(
+                    modelSpec = spec,
+                    thinkingOption = spec.defaultThinkingLevel,
+                    systemInstruction = curState.systemInstruction,
+                    temperature = curState.temperature,
+                    topP = curState.topP,
+                    maxOutputTokens = curState.maxOutputTokens.coerceAtLeast(1024),
+                    outputMode = OutputMode.TEXT,
+                    enableGoogleSearch = curState.enableGoogleSearch,
+                    enableUrlContext = curState.enableUrlContext,
+                )
+                try {
+                    geminiRepository.streamReply(
+                        history = emptyList(),
+                        promptText = clean,
+                        attachedBitmaps = emptyList(),
+                        params = params,
+                    ).collect { ev ->
+                        when (ev) {
+                            is StreamChunkEvent.Delta -> {
+                                buf.append(ev.text)
+                                val snap = buf.toString()
+                                _buildState.update { c ->
+                                    val cs = c.compareState
+                                    val updated = if (isLeft) {
+                                        cs.copy(left = cs.left.copy(text = snap, isLoading = true))
+                                    } else {
+                                        cs.copy(right = cs.right.copy(text = snap, isLoading = true))
+                                    }
+                                    c.copy(compareState = updated)
+                                }
+                            }
+                            is StreamChunkEvent.Done -> {
+                                _buildState.update { c ->
+                                    val cs = c.compareState
+                                    val updated = if (isLeft) {
+                                        cs.copy(left = cs.left.copy(text = ev.fullText, latencyMs = ev.latencyMs, isLoading = false))
+                                    } else {
+                                        cs.copy(right = cs.right.copy(text = ev.fullText, latencyMs = ev.latencyMs, isLoading = false))
+                                    }
+                                    c.copy(
+                                        compareState = updated.copy(
+                                            isRunning = updated.left.isLoading || updated.right.isLoading
+                                        )
+                                    )
+                                }
+                            }
+                            is StreamChunkEvent.FallbackNotice -> Unit
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val errText = e.localizedMessage ?: "Compare request failed."
+                    _buildState.update { c ->
+                        val cs = c.compareState
+                        val updated = if (isLeft) {
+                            cs.copy(left = cs.left.copy(isLoading = false, error = errText))
+                        } else {
+                            cs.copy(right = cs.right.copy(isLoading = false, error = errText))
+                        }
+                        c.copy(
+                            compareState = updated.copy(
+                                isRunning = updated.left.isLoading || updated.right.isLoading
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        launchSlot(leftSpec, isLeft = true)
+        launchSlot(rightSpec, isLeft = false)
+    }
+
+    fun adoptCompareWinner(prompt: String, answer: String, modelId: String, latencyMs: Long) {
+        val userBubble = ChatBubbleItem(id = UUID.randomUUID().toString(), role = "user", text = prompt)
+        val modelBubble = ChatBubbleItem(
+            id = UUID.randomUUID().toString(),
+            role = "model",
+            text = answer,
+            modelId = modelId,
+            latencyMs = latencyMs,
+        )
+        _buildState.update { cur ->
+            val title = if (cur.messages.isEmpty()) prompt.replace('\n', ' ').take(48) else cur.sessionTitle
+            cur.copy(
+                sessionTitle = title,
+                messages = cur.messages + userBubble + modelBubble,
+                statusSnackbar = "Added ${GeminiModelSpec.byId(modelId, cur.catalogSync.syncedModels).shortBadge} answer to session",
+            )
+        }
     }
 
     fun applyTemplateToBuild(template: PromptTemplate) {
@@ -724,7 +1021,7 @@ class StudioViewModel(
         viewModelScope.launch {
             repository.loadSessionMessages(session.id)
                 .onSuccess { msgs ->
-                    val spec = GeminiModelSpec.byId(session.modelName)
+                    val spec = GeminiModelSpec.byId(session.modelName, _buildState.value.catalogSync.syncedModels)
                     _buildState.update {
                         it.copy(
                             activeSessionId = session.id,

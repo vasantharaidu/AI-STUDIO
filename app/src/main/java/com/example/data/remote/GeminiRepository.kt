@@ -6,6 +6,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.example.data.model.GeminiModelSpec
+import com.example.data.model.GroundingSource
+import com.example.data.model.ImageAspectOption
+import com.example.data.model.ImageSizeOption
 import com.example.data.model.JsonSchemaField
 import com.example.data.model.OutputMode
 import com.example.data.model.SchemaFieldType
@@ -15,12 +18,19 @@ import com.google.firebase.Firebase
 import org.json.JSONObject
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.CodeExecutionResultPart
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ExecutableCodePart
+import com.google.firebase.ai.type.ImageConfig
+import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -39,6 +49,7 @@ import kotlin.math.max
 private const val TAG = "GeminiRepository"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val IMAGE_GEN_TIMEOUT_MS = 60_000L
 private const val MAX_IMAGE_DIMENSION = 1280
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -64,6 +75,16 @@ data class GenerationParams(
     val maxOutputTokens: Int = 4096,
     val outputMode: OutputMode = OutputMode.TEXT,
     val schemaFields: List<JsonSchemaField> = emptyList(),
+    val enableGoogleSearch: Boolean = false,
+    val enableUrlContext: Boolean = false,
+    val enableCodeExecution: Boolean = false,
+)
+
+data class ImageGenResult(
+    val bitmap: Bitmap,
+    val captionText: String,
+    val modelIdUsed: String,
+    val latencyMs: Long,
 )
 
 data class ChatTurnInput(
@@ -74,7 +95,13 @@ data class ChatTurnInput(
 sealed interface StreamChunkEvent {
     data class Delta(val text: String, val activeModelId: String) : StreamChunkEvent
     data class FallbackNotice(val fromModelId: String, val toModelId: String) : StreamChunkEvent
-    data class Done(val fullText: String, val modelIdUsed: String, val latencyMs: Long) : StreamChunkEvent
+    data class Done(
+        val fullText: String,
+        val modelIdUsed: String,
+        val latencyMs: Long,
+        val groundingSources: List<GroundingSource> = emptyList(),
+        val totalTokens: Int? = null,
+    ) : StreamChunkEvent
 }
 
 class GeminiRepository {
@@ -110,6 +137,16 @@ class GeminiRepository {
         return Schema.obj(properties = properties, optionalProperties = optional)
     }
 
+    private fun buildTools(params: GenerationParams): List<Tool>? {
+        if (params.outputMode == OutputMode.JSON) return null
+        val list = buildList {
+            if (params.enableGoogleSearch) add(Tool.googleSearch())
+            if (params.enableUrlContext) add(Tool.urlContext())
+            if (params.enableCodeExecution) add(Tool.codeExecution())
+        }
+        return list.takeIf { it.isNotEmpty() }
+    }
+
     private fun getOrCreateModel(
         modelSpec: GeminiModelSpec,
         thinkingOption: ThinkingOption,
@@ -126,6 +163,7 @@ class GeminiRepository {
         } else {
             "TEXT"
         }
+        val toolsKey = "${params.enableGoogleSearch}-${params.enableUrlContext}-${params.enableCodeExecution}"
         val cacheKey = listOf(
             modelSpec.modelId,
             effectiveThinking.wireName,
@@ -133,6 +171,7 @@ class GeminiRepository {
             params.topP,
             params.maxOutputTokens,
             params.outputMode.name,
+            toolsKey,
             params.systemInstruction.hashCode(),
             schemaKey.hashCode(),
         ).joinToString("::")
@@ -155,6 +194,7 @@ class GeminiRepository {
                 } else {
                     params.maxOutputTokens.coerceIn(256, 8192)
                 }
+                val toolsList = buildTools(params)
                 Firebase.ai.generativeModel(
                     modelName = modelSpec.modelId,
                     generationConfig = generationConfig {
@@ -171,8 +211,31 @@ class GeminiRepository {
                             thinkingLevel = safeLevel
                         }
                     },
+                    tools = toolsList,
                     systemInstruction = sysContent,
                 )
+            }
+        }
+    }
+
+    private fun extractChunkText(parts: List<com.google.firebase.ai.type.Part>?): String {
+        if (parts.isNullOrEmpty()) return ""
+        return buildString {
+            for (part in parts) {
+                when (part) {
+                    is TextPart -> if (!part.isThought) append(part.text)
+                    is ExecutableCodePart -> {
+                        val lang = part.language.lowercase().ifBlank { "python" }
+                        append("\n\n```$lang\n${part.code.trimEnd()}\n```\n")
+                    }
+                    is CodeExecutionResultPart -> {
+                        val status = if (part.executionSucceeded()) "Execution Output" else "Execution Error"
+                        if (part.output.isNotBlank()) {
+                            append("\n**$status:**\n```text\n${part.output.trimEnd()}\n```\n\n")
+                        }
+                    }
+                    else -> Unit
+                }
             }
         }
     }
@@ -190,6 +253,59 @@ class GeminiRepository {
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
         return false
+    }
+
+    suspend fun generateImage(
+        modelSpec: GeminiModelSpec,
+        promptText: String,
+        attachedBitmaps: List<Bitmap>,
+        aspectRatio: ImageAspectOption,
+        imageSize: ImageSizeOption,
+    ): Result<ImageGenResult> = withContext(Dispatchers.IO) {
+        val startTime = System.currentTimeMillis()
+        try {
+            val config = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE, ResponseModality.TEXT)
+                imageConfig = ImageConfig.builder()
+                    .setAspectRatio(aspectRatio.aspectRatio)
+                    .setImageSize(imageSize.imageSize)
+                    .build()
+            }
+            val model = Firebase.ai.generativeModel(
+                modelName = modelSpec.modelId,
+                generationConfig = config,
+            )
+            val input = content(role = "user") {
+                for (bmp in attachedBitmaps) image(bmp)
+                text(promptText.ifBlank { "Create a clean, vibrant modern mobile app hero visual." })
+            }
+            val response = withTimeout(IMAGE_GEN_TIMEOUT_MS) {
+                model.generateContent(input)
+            }
+            val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
+            val imagePart = parts.filterIsInstance<ImagePart>().firstOrNull()
+            val caption = parts.filterIsInstance<TextPart>().filterNot { it.isThought }.joinToString("\n") { it.text }.trim()
+            val bitmap = imagePart?.image
+                ?: return@withContext Result.failure(
+                    IllegalStateException("No image was returned by ${modelSpec.shortBadge}. Ensure your Firebase project is on the Blaze plan or try another prompt.")
+                )
+            val latencyMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+            Result.success(
+                ImageGenResult(
+                    bitmap = bitmap,
+                    captionText = caption,
+                    modelIdUsed = modelSpec.modelId,
+                    latencyMs = latencyMs,
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Image generation timed out after 60 seconds. Try Nano Banana 2 Lite or 1K size."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Image generation failed", e)
+            Result.failure(e)
+        }
     }
 
     fun streamReply(
@@ -217,6 +333,9 @@ class GeminiRepository {
             }
         }
 
+        val collectedSources = linkedMapOf<String, GroundingSource>()
+        var lastTotalTokens: Int? = null
+
         suspend fun runAttempt(
             spec: GeminiModelSpec,
             thinking: ThinkingOption,
@@ -231,8 +350,27 @@ class GeminiRepository {
                     model.startChat(history = historyContents).sendMessageStream(userContent)
                 }
                 stream.collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
+                    chunk.usageMetadata?.totalTokenCount?.let { total ->
+                        if (total > 0) lastTotalTokens = total
+                    }
+                    val cand = chunk.candidates.firstOrNull()
+                    cand?.groundingMetadata?.groundingChunks?.forEach { gc ->
+                        val web = gc.web
+                        val uri = web?.uri.orEmpty()
+                        if (uri.isNotBlank()) {
+                            collectedSources[uri] = GroundingSource(
+                                title = web?.title.orEmpty().ifBlank { web?.domain.orEmpty() },
+                                uri = uri,
+                                domain = web?.domain.orEmpty(),
+                            )
+                        }
+                    }
+                    val delta = if (params.enableCodeExecution) {
+                        extractChunkText(cand?.content?.parts).ifEmpty { chunk.text.orEmpty() }
+                    } else {
+                        chunk.text.orEmpty()
+                    }
+                    if (delta.isNotEmpty()) {
                         buffer.append(delta)
                         emit(StreamChunkEvent.Delta(text = delta, activeModelId = spec.modelId))
                     }
@@ -252,8 +390,27 @@ class GeminiRepository {
                     model.startChat(history = historyContents).sendMessageStream(userContent)
                 }
                 stream.collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
+                    chunk.usageMetadata?.totalTokenCount?.let { total ->
+                        if (total > 0) lastTotalTokens = total
+                    }
+                    val cand = chunk.candidates.firstOrNull()
+                    cand?.groundingMetadata?.groundingChunks?.forEach { gc ->
+                        val web = gc.web
+                        val uri = web?.uri.orEmpty()
+                        if (uri.isNotBlank()) {
+                            collectedSources[uri] = GroundingSource(
+                                title = web?.title.orEmpty().ifBlank { web?.domain.orEmpty() },
+                                uri = uri,
+                                domain = web?.domain.orEmpty(),
+                            )
+                        }
+                    }
+                    val delta = if (params.enableCodeExecution) {
+                        extractChunkText(cand?.content?.parts).ifEmpty { chunk.text.orEmpty() }
+                    } else {
+                        chunk.text.orEmpty()
+                    }
+                    if (delta.isNotEmpty()) {
                         primaryTextProduced = true
                         buffer.append(delta)
                         emit(StreamChunkEvent.Delta(text = delta, activeModelId = primarySpec.modelId))
@@ -280,7 +437,15 @@ class GeminiRepository {
         }
 
         val latencyMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
-        emit(StreamChunkEvent.Done(fullText = fullText, modelIdUsed = usedModelId, latencyMs = latencyMs))
+        emit(
+            StreamChunkEvent.Done(
+                fullText = fullText,
+                modelIdUsed = usedModelId,
+                latencyMs = latencyMs,
+                groundingSources = collectedSources.values.toList(),
+                totalTokens = lastTotalTokens,
+            )
+        )
     }
 
     suspend fun enhancePrompt(rawDraft: String): Result<String> = withContext(Dispatchers.IO) {

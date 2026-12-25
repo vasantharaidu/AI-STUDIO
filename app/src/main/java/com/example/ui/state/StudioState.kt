@@ -2,12 +2,16 @@ package com.example.ui.state
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.example.core.WebCatalogSyncState
 import com.example.data.model.ActionsSecretSummary
 import com.example.data.model.GeminiModelSpec
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
+import com.example.data.model.GroundingSource
+import com.example.data.model.ImageAspectOption
+import com.example.data.model.ImageSizeOption
 import com.example.data.model.JsonSchemaField
 import com.example.data.model.OutputMode
 import com.example.data.model.PushResult
@@ -46,12 +50,29 @@ data class ChatBubbleItem(
     val hasImage: Boolean = false,
     val isError: Boolean = false,
     val imageThumbnails: List<Bitmap> = emptyList(),
+    val generatedBitmap: Bitmap? = null,
+    val groundingSources: List<GroundingSource> = emptyList(),
 )
 
 data class CoachSuggestion(
     val title: String,
     val reason: String,
     val prompt: String,
+)
+
+data class CompareSlotState(
+    val model: GeminiModelSpec = GeminiModelSpec.HYDROGEN,
+    val isLoading: Boolean = false,
+    val text: String = "",
+    val latencyMs: Long = 0L,
+    val error: String? = null,
+)
+
+data class CompareUiState(
+    val prompt: String = "",
+    val isRunning: Boolean = false,
+    val left: CompareSlotState = CompareSlotState(model = GeminiModelSpec.HYDROGEN),
+    val right: CompareSlotState = CompareSlotState(model = GeminiModelSpec.FLASH_LITE),
 )
 
 data class BuildUiState(
@@ -65,6 +86,12 @@ data class BuildUiState(
     val topP: Float = 0.95f,
     val maxOutputTokens: Int = 4096,
     val outputMode: OutputMode = OutputMode.TEXT,
+    val enableGoogleSearch: Boolean = false,
+    val enableUrlContext: Boolean = false,
+    val enableCodeExecution: Boolean = false,
+    val imageAspectRatio: ImageAspectOption = ImageAspectOption.SQUARE,
+    val imageSize: ImageSizeOption = ImageSizeOption.SIZE_1K,
+    val lastTotalTokens: Int? = null,
     val schemaFields: List<JsonSchemaField> = listOf(
         JsonSchemaField(id = "f1", name = "summary", type = SchemaFieldType.STRING, description = "Concise summary"),
         JsonSchemaField(id = "f2", name = "items", type = SchemaFieldType.STRING_LIST, description = "Key bullet points"),
@@ -78,6 +105,8 @@ data class BuildUiState(
     val coachSuggestions: List<CoachSuggestion> = emptyList(),
     val isLoadingCoach: Boolean = false,
     val coachError: String? = null,
+    val catalogSync: WebCatalogSyncState = WebCatalogSyncState(),
+    val compareState: CompareUiState = CompareUiState(),
     val fallbackBanner: String? = null,
     val statusSnackbar: String? = null,
 )

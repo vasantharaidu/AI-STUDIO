@@ -2,10 +2,37 @@ package com.example.data.model
 
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
+import com.google.firebase.ai.type.AspectRatio
+import com.google.firebase.ai.type.ImageSize
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+
+enum class ModelCategory(val label: String) {
+    GENERAL("Text, Code & Reasoning"),
+    IMAGE_GEN("Image Studio (Nano Banana)"),
+}
+
+enum class ImageAspectOption(val label: String, val aspectRatio: AspectRatio) {
+    SQUARE("1:1", AspectRatio.SQUARE_1x1),
+    LANDSCAPE_16_9("16:9", AspectRatio.LANDSCAPE_16x9),
+    PORTRAIT_9_16("9:16", AspectRatio.PORTRAIT_9x16),
+    LANDSCAPE_4_3("4:3", AspectRatio.LANDSCAPE_4x3),
+    PORTRAIT_3_4("3:4", AspectRatio.PORTRAIT_3x4),
+}
+
+enum class ImageSizeOption(val label: String, val imageSize: ImageSize) {
+    SIZE_1K("1K", ImageSize.SIZE_1K),
+    SIZE_2K("2K", ImageSize.SIZE_2K),
+    SIZE_4K("4K", ImageSize.SIZE_4K),
+}
+
+data class GroundingSource(
+    val title: String,
+    val uri: String,
+    val domain: String,
+)
 
 enum class ProjectStack(val label: String, val shortLabel: String) {
     ANDROID("Android Compose", "Android"),
@@ -59,6 +86,20 @@ data class JsonSchemaField(
     val required: Boolean = true,
 )
 
+data class RunPresetSpec(
+    val id: String,
+    val label: String,
+    val modelId: String,
+    val thinking: ThinkingOption,
+    val temperature: Float,
+    val topP: Float,
+    val outputMode: OutputMode = OutputMode.TEXT,
+    val enableSearch: Boolean = false,
+    val enableUrlContext: Boolean = false,
+    val enableCodeExec: Boolean = false,
+    val systemInstruction: String,
+)
+
 data class GeminiModelSpec(
     val modelId: String,
     val displayName: String,
@@ -70,13 +111,17 @@ data class GeminiModelSpec(
     val supportsStructuredJson: Boolean = true,
     val maxContextHint: String,
     val latencyTier: String,
+    val category: ModelCategory = ModelCategory.GENERAL,
+    val isSyncedFromWeb: Boolean = false,
 ) {
+    val isImageModel: Boolean get() = category == ModelCategory.IMAGE_GEN
+
     companion object {
         val HYDROGEN = GeminiModelSpec(
             modelId = "gemini-4-hydrogen",
             displayName = "Gemini 4 Hydrogen",
             shortBadge = "Hydrogen",
-            tagline = "Flagship efficiency for coding, multimodal, and structured JSON.",
+            tagline = "Flagship efficiency for coding, multimodal, Search, and structured JSON.",
             supportedThinkingLevels = listOf(
                 ThinkingOption.LOW,
                 ThinkingOption.MEDIUM,
@@ -85,6 +130,7 @@ data class GeminiModelSpec(
             defaultThinkingLevel = ThinkingOption.LOW,
             maxContextHint = "Flagship",
             latencyTier = "Balanced",
+            category = ModelCategory.GENERAL,
         )
 
         val FLASH_LITE = GeminiModelSpec(
@@ -101,6 +147,7 @@ data class GeminiModelSpec(
             defaultThinkingLevel = ThinkingOption.MINIMAL,
             maxContextHint = "Fastest",
             latencyTier = "Ultra-fast",
+            category = ModelCategory.GENERAL,
         )
 
         val FLASH_38 = GeminiModelSpec(
@@ -116,13 +163,130 @@ data class GeminiModelSpec(
             defaultThinkingLevel = ThinkingOption.LOW,
             maxContextHint = "General",
             latencyTier = "Fast",
+            category = ModelCategory.GENERAL,
         )
 
-        val AVAILABLE_MODELS = listOf(HYDROGEN, FLASH_LITE, FLASH_38)
+        val NANO_BANANA_21 = GeminiModelSpec(
+            modelId = "gemini-nano-banana-2.1",
+            displayName = "Nano Banana 2.1",
+            shortBadge = "Banana 2.1",
+            tagline = "Default image generation & editing model (1K, 2K, 4K). Blaze plan.",
+            supportedThinkingLevels = listOf(
+                ThinkingOption.MINIMAL,
+                ThinkingOption.MEDIUM,
+                ThinkingOption.HIGH,
+            ),
+            defaultThinkingLevel = ThinkingOption.MEDIUM,
+            supportsStructuredJson = false,
+            maxContextHint = "Image Gen",
+            latencyTier = "Fast Img",
+            category = ModelCategory.IMAGE_GEN,
+        )
+
+        val PRO_IMAGE = GeminiModelSpec(
+            modelId = "gemini-3-pro-image",
+            displayName = "Nano Banana Pro",
+            shortBadge = "Banana Pro",
+            tagline = "Studio-grade image creation & high-fidelity typography (1K–4K).",
+            supportedThinkingLevels = listOf(
+                ThinkingOption.MINIMAL,
+                ThinkingOption.MEDIUM,
+                ThinkingOption.HIGH,
+            ),
+            defaultThinkingLevel = ThinkingOption.MEDIUM,
+            supportsStructuredJson = false,
+            maxContextHint = "Pro Image",
+            latencyTier = "Studio Img",
+            category = ModelCategory.IMAGE_GEN,
+        )
+
+        val FLASH_LITE_IMAGE = GeminiModelSpec(
+            modelId = "gemini-3.1-flash-lite-image",
+            displayName = "Nano Banana 2 Lite",
+            shortBadge = "Banana Lite",
+            tagline = "Ultra-fast, cost-effective image generation & edits (1K–4K).",
+            supportedThinkingLevels = listOf(
+                ThinkingOption.MINIMAL,
+                ThinkingOption.MEDIUM,
+                ThinkingOption.HIGH,
+            ),
+            defaultThinkingLevel = ThinkingOption.MINIMAL,
+            supportsStructuredJson = false,
+            maxContextHint = "Lite Image",
+            latencyTier = "Quick Img",
+            category = ModelCategory.IMAGE_GEN,
+        )
+
+        val GENERAL_MODELS = listOf(HYDROGEN, FLASH_LITE, FLASH_38)
+        val IMAGE_MODELS = listOf(NANO_BANANA_21, PRO_IMAGE, FLASH_LITE_IMAGE)
+        val AVAILABLE_MODELS = GENERAL_MODELS + IMAGE_MODELS
         val DEFAULT = HYDROGEN
 
-        fun byId(id: String): GeminiModelSpec =
-            AVAILABLE_MODELS.firstOrNull { it.modelId == id } ?: DEFAULT
+        val RUN_PRESETS = listOf(
+            RunPresetSpec(
+                id = "coding",
+                label = "Coding",
+                modelId = HYDROGEN.modelId,
+                thinking = ThinkingOption.LOW,
+                temperature = 0.25f,
+                topP = 0.90f,
+                enableCodeExec = true,
+                systemInstruction = "You are a principal Kotlin & full-stack engineer. Output clean, compile-ready code with clear filenames, zero placeholders, and concise explanations.",
+            ),
+            RunPresetSpec(
+                id = "ui_arch",
+                label = "UI Architect",
+                modelId = HYDROGEN.modelId,
+                thinking = ThinkingOption.MEDIUM,
+                temperature = 0.55f,
+                topP = 0.92f,
+                systemInstruction = "You are a Material Design 3 mobile UI architect. Design spacious, accessible Jetpack Compose screens with 48dp touch targets, adaptive layouts, and clean color tokens.",
+            ),
+            RunPresetSpec(
+                id = "web_research",
+                label = "Web Research",
+                modelId = HYDROGEN.modelId,
+                thinking = ThinkingOption.LOW,
+                temperature = 0.4f,
+                topP = 0.92f,
+                enableSearch = true,
+                enableUrlContext = true,
+                systemInstruction = "Answer with up-to-date facts grounded in Google Search and provided URLs. Be clear, structured, and cite key takeaways concisely.",
+            ),
+            RunPresetSpec(
+                id = "strict_json",
+                label = "Strict JSON",
+                modelId = HYDROGEN.modelId,
+                thinking = ThinkingOption.LOW,
+                temperature = 0.1f,
+                topP = 0.85f,
+                outputMode = OutputMode.JSON,
+                systemInstruction = "Return accurate, strictly typed JSON matching the active response schema.",
+            ),
+            RunPresetSpec(
+                id = "creative",
+                label = "Creative",
+                modelId = FLASH_38.modelId,
+                thinking = ThinkingOption.LOW,
+                temperature = 1.1f,
+                topP = 0.97f,
+                systemInstruction = "Think boldly and propose original, memorable mobile product ideas, microcopy, and visual concepts.",
+            ),
+            RunPresetSpec(
+                id = "fast_draft",
+                label = "Fast Draft",
+                modelId = FLASH_LITE.modelId,
+                thinking = ThinkingOption.MINIMAL,
+                temperature = 0.6f,
+                topP = 0.95f,
+                systemInstruction = "Respond rapidly with crisp, actionable bullet points tailored for mobile reading.",
+            ),
+        )
+
+        fun byId(id: String, extra: List<GeminiModelSpec> = emptyList()): GeminiModelSpec =
+            AVAILABLE_MODELS.firstOrNull { it.modelId == id }
+                ?: extra.firstOrNull { it.modelId == id }
+                ?: DEFAULT
     }
 }
 
