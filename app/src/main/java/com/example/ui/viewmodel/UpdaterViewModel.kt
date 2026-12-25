@@ -342,7 +342,13 @@ jobs:
         env:
           BUILD_VERSION_CODE: ${'$'}{{ github.run_number }}
           BUILD_VERSION_NAME: 1.0.${'$'}{{ github.run_number }}
+          FIREBASE_APPCHECK_DEBUG_TOKEN: ${'$'}{{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
         run: |
+          if [ -n "${'$'}FIREBASE_APPCHECK_DEBUG_TOKEN" ]; then
+            echo "Injecting App Check debug token from FIREBASE_APPCHECK_DEBUG_TOKEN secret."
+          else
+            echo "::warning::FIREBASE_APPCHECK_DEBUG_TOKEN secret is not set. Gemini AI requests on standalone debug APKs will fail with 'Firebase App Check token is invalid' unless you register a debug token in Firebase Console and save it as this secret."
+          fi
           if [ -f "./gradlew" ]; then
             ./gradlew :app:assembleDebug --no-daemon
           else

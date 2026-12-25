@@ -483,7 +483,7 @@ fun GitHubSecretsPanel(
         item {
             SecretSectionCard(
                 title = "Custom Actions Secret",
-                subtitle = "Push FIREBASE_APPCHECK_DEBUG_TOKEN or any CI key",
+                subtitle = "FIREBASE_APPCHECK_DEBUG_TOKEN is bundled into GitHub debug APKs automatically once you push the latest workflow",
                 isConfigured = customSecretName.trim().uppercase() in secretNames,
             ) {
                 OutlinedTextField(
@@ -551,7 +551,7 @@ fun GitHubSecretsPanel(
         item {
             SecretSectionCard(
                 title = "Auto-Build Workflow",
-                subtitle = "Commits .github/workflows/android-release.yml to build & publish APKs on every push",
+                subtitle = "Commits the latest .github/workflows/android-release.yml (includes FIREBASE_APPCHECK_DEBUG_TOKEN injection)",
                 isConfigured = false,
             ) {
                 Button(

@@ -45,11 +45,19 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      buildConfigField("String", "CI_APPCHECK_DEBUG_TOKEN", "\"\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      val ciDebugToken = System.getenv("FIREBASE_APPCHECK_DEBUG_TOKEN")
+        ?.trim()
+        ?.replace(Regex("[\\r\\n]+"), "")
+        ?.replace("\\", "\\\\")
+        ?.replace("\"", "\\\"")
+        .orEmpty()
+      buildConfigField("String", "CI_APPCHECK_DEBUG_TOKEN", "\"$ciDebugToken\"")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")

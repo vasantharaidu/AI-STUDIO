@@ -386,7 +386,7 @@ class StudioViewModel(
                 val rawMsg = e.localizedMessage ?: e.message ?: "Generation failed. Check connection and try again."
                 val lower = rawMsg.lowercase()
                 val displayMsg = if ("app check" in lower || "app id" in lower || "attestation" in lower || "403" in lower) {
-                    "$rawMsg\n\nTip: On a standalone debug APK, open your avatar → Settings, copy the App Check Debug Token, and register it in Firebase Console → App Check → Manage debug tokens."
+                    "$rawMsg\n\nFix: Open your avatar → Settings → App Diagnostics to copy this device's App Check Debug Token and register it in Firebase Console → App Check → Apps → Manage debug tokens (or paste a registered token there and restart the app). For GitHub builds, save the same token as FIREBASE_APPCHECK_DEBUG_TOKEN in GitHub → Secrets and re-push the Auto-Build Workflow."
                 } else {
                     rawMsg
                 }

@@ -27,10 +27,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,9 +51,11 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.ensureAppCheckDebugTokenGenerated
 import com.example.core.getAppSigningSha1
 import com.example.core.getFirebaseAppId
 import com.example.core.getStoredAppCheckDebugToken
+import com.example.core.saveAppCheckDebugToken
 import com.example.data.model.GeminiModelSpec
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.auth.FirebaseUser
@@ -74,10 +78,22 @@ fun SettingsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val firebaseAppId = remember(context) { getFirebaseAppId(context) }
     val appSha1 = remember(context) { getAppSigningSha1(context) }
-    val appCheckDebugToken = remember(context) {
-        if (BuildConfig.DEBUG) getStoredAppCheckDebugToken(context) else null
+    var appCheckDebugToken by remember(context) {
+        mutableStateOf(if (BuildConfig.DEBUG) getStoredAppCheckDebugToken(context) else null)
     }
+    var customDebugTokenInput by remember { mutableStateOf("") }
+    var debugTokenSavedMsg by remember { mutableStateOf<String?>(null) }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(BuildConfig.DEBUG, context) {
+        if (BuildConfig.DEBUG && appCheckDebugToken.isNullOrBlank()) {
+            ensureAppCheckDebugTokenGenerated(context) { generated ->
+                if (!generated.isNullOrBlank()) {
+                    appCheckDebugToken = generated
+                }
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -195,7 +211,7 @@ fun SettingsSheet(
                     if (BuildConfig.DEBUG) {
                         DiagnosticCopyRow(
                             label = "App Check Debug Token",
-                            value = appCheckDebugToken ?: "Generated after first AI request",
+                            value = appCheckDebugToken ?: "Generating token…",
                             copied = copiedLabel == "appcheck",
                             onCopy = appCheckDebugToken?.let { value ->
                                 {
@@ -205,6 +221,54 @@ fun SettingsSheet(
                             },
                             testTag = "copy_appcheck_token_button",
                         )
+                        if (BuildConfig.CI_APPCHECK_DEBUG_TOKEN.isNotBlank()) {
+                            Text(
+                                text = "CI secret FIREBASE_APPCHECK_DEBUG_TOKEN is bundled in this debug APK.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = customDebugTokenInput,
+                            onValueChange = {
+                                customDebugTokenInput = it
+                                debugTokenSavedMsg = null
+                            },
+                            label = { Text("Override with registered debug token") },
+                            placeholder = { Text("Paste UUID from Firebase Console") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("custom_appcheck_token_input"),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val cleaned = customDebugTokenInput.trim()
+                                if (saveAppCheckDebugToken(context, cleaned)) {
+                                    appCheckDebugToken = cleaned
+                                    customDebugTokenInput = ""
+                                    debugTokenSavedMsg = "Saved. Close and reopen the app for Gemini to use this token."
+                                } else {
+                                    debugTokenSavedMsg = "Could not save token. Check that it is not empty."
+                                }
+                            },
+                            enabled = customDebugTokenInput.trim().isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("save_appcheck_token_button"),
+                        ) {
+                            Text("Save Debug Token")
+                        }
+                        debugTokenSavedMsg?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
