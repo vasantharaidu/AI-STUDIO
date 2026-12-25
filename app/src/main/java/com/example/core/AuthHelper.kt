@@ -3,12 +3,17 @@ package com.example.core
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -23,6 +28,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 private const val AUTH_TAG = "Auth"
 
@@ -30,6 +36,64 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Suppress("DEPRECATION")
+fun getAppSigningSha1(context: Context): String? {
+    return try {
+        val pm = context.packageManager
+        val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo ?: return null
+            val signers = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            signers.firstOrNull()?.toByteArray()
+        } else {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return null
+
+        val digest = MessageDigest.getInstance("SHA-1").digest(sigBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    } catch (e: Exception) {
+        Log.w(AUTH_TAG, "Unable to read app signing SHA-1: ${e.message}")
+        null
+    }
+}
+
+private fun isConfigOrAuthRejection(message: String?): Boolean {
+    if (message.isNullOrBlank()) return false
+    val lower = message.lowercase()
+    return lower.contains("28444") ||
+        lower.contains("developer console") ||
+        lower.contains("developer_error") ||
+        lower.contains("not authorized") ||
+        lower.contains("not set up correctly") ||
+        lower.contains("12500") ||
+        lower.contains("10:") ||
+        lower.contains("sha") ||
+        lower.contains("reauth") ||
+        lower.contains("configuration")
+}
+
+private fun buildFriendlyAuthError(context: Context, error: Throwable): String {
+    val raw = error.localizedMessage ?: error.message.orEmpty()
+    val sha1 = getAppSigningSha1(context)
+    return if (isConfigOrAuthRejection(raw)) {
+        val shaHint = if (!sha1.isNullOrBlank()) {
+            "\n\nApp SHA-1: $sha1"
+        } else ""
+        "Google Sign-In rejected this build's signing key (SHA-1 mismatch). " +
+            "Add this app's SHA-1 in Firebase Console (Project Settings → Android app) " +
+            "or rebuild in GitHub Actions with DEBUG_KEYSTORE_BASE64.$shaHint"
+    } else if (raw.isNotBlank()) {
+        raw
+    } else {
+        "Sign in failed. Please try again."
+    }
 }
 
 fun attemptAutoSignIn(
@@ -74,7 +138,8 @@ fun attemptAutoSignIn(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d(AUTH_TAG, "Silent auto sign-in skipped: ${e.message}")
             onUnauthenticated()
         }
     }
@@ -95,7 +160,7 @@ fun onGoogleSignInClicked(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
+        onAuthError("Google Sign-In configuration missing: google-services.json was not included when building this APK.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -108,19 +173,36 @@ fun onGoogleSignInClicked(
             val credential = credentialManager.getCredential(activity, request).credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
-                onAuthSuccess()
+                val result = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+                if (result.user != null) {
+                    onAuthSuccess()
+                } else {
+                    onAuthError("Google Sign-In returned an empty user session. Please try again.")
+                }
             } else {
                 onAuthError("Unexpected credential type received.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            if (isConfigOrAuthRejection(e.message)) {
+                onAuthError(buildFriendlyAuthError(context, e))
+            } else {
+                onAuthCancelled()
+            }
+        } catch (e: NoCredentialException) {
+            Log.w(AUTH_TAG, "No Google credentials found: ${e.message}", e)
+            onAuthError("No Google account found on this device. Add a Gmail account in Android Settings and try again.")
+        } catch (e: GetCredentialProviderConfigurationException) {
+            Log.e(AUTH_TAG, "Credential provider unavailable: ${e.message}", e)
+            onAuthError("Google Sign-In is unavailable on this device. Update Google Play Services and try again.")
+        } catch (e: GetCredentialException) {
+            Log.e(AUTH_TAG, "Credential Manager error: ${e.type} - ${e.message}", e)
+            onAuthError(buildFriendlyAuthError(context, e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            onAuthError(buildFriendlyAuthError(context, e))
         }
     }
 }
