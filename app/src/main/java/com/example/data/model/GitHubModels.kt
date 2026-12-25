@@ -98,6 +98,7 @@ data class GitRefObject(
 data class GitCommitDetailResponse(
     val sha: String,
     val tree: GitTreeRef,
+    val message: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

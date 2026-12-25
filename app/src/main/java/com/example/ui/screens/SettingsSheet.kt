@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -54,6 +56,7 @@ import com.example.R
 import com.example.core.ensureAppCheckDebugTokenGenerated
 import com.example.core.getAppSigningSha1
 import com.example.core.getFirebaseAppId
+import com.example.core.getFirebaseProjectId
 import com.example.core.getStoredAppCheckDebugToken
 import com.example.core.saveAppCheckDebugToken
 import com.example.data.model.GeminiModelSpec
@@ -75,8 +78,10 @@ fun SettingsSheet(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val firebaseAppId = remember(context) { getFirebaseAppId(context) }
+    val firebaseProjectId = remember(context) { getFirebaseProjectId(context) }
     val appSha1 = remember(context) { getAppSigningSha1(context) }
     var appCheckDebugToken by remember(context) {
         mutableStateOf(if (BuildConfig.DEBUG) getStoredAppCheckDebugToken(context) else null)
@@ -227,6 +232,28 @@ fun SettingsSheet(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
+                        } else {
+                            Text(
+                                text = "Tip: Register this token once in Firebase Console → App Check → Apps → Manage debug tokens, and optionally save it as FIREBASE_APPCHECK_DEBUG_TOKEN in GitHub Secrets for auto-builds.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!firebaseProjectId.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    uriHandler.openUri("https://console.firebase.google.com/project/$firebaseProjectId/appcheck/apps")
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_open_firebase_appcheck_button"),
+                            ) {
+                                Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Firebase App Check")
+                            }
                         }
                         OutlinedTextField(
                             value = customDebugTokenInput,

@@ -43,27 +43,41 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 }
 
 @Suppress("DEPRECATION")
+private fun getAppSigningBytes(context: Context): ByteArray? {
+    val pm = context.packageManager
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signingInfo = info.signingInfo ?: return null
+        val signers = if (signingInfo.hasMultipleSigners()) {
+            signingInfo.apkContentsSigners
+        } else {
+            signingInfo.signingCertificateHistory
+        }
+        signers.firstOrNull()?.toByteArray()
+    } else {
+        val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        info.signatures?.firstOrNull()?.toByteArray()
+    }
+}
+
 fun getAppSigningSha1(context: Context): String? {
     return try {
-        val pm = context.packageManager
-        val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-            val signingInfo = info.signingInfo ?: return null
-            val signers = if (signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
-            } else {
-                signingInfo.signingCertificateHistory
-            }
-            signers.firstOrNull()?.toByteArray()
-        } else {
-            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
-            info.signatures?.firstOrNull()?.toByteArray()
-        } ?: return null
-
+        val sigBytes = getAppSigningBytes(context) ?: return null
         val digest = MessageDigest.getInstance("SHA-1").digest(sigBytes)
         digest.joinToString(":") { "%02X".format(it) }
     } catch (e: Exception) {
         Log.w(AUTH_TAG, "Unable to read app signing SHA-1: ${e.message}")
+        null
+    }
+}
+
+fun getAppSigningSha256(context: Context): String? {
+    return try {
+        val sigBytes = getAppSigningBytes(context) ?: return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(sigBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    } catch (e: Exception) {
+        Log.w(AUTH_TAG, "Unable to read app signing SHA-256: ${e.message}")
         null
     }
 }

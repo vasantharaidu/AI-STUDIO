@@ -66,12 +66,16 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,6 +102,10 @@ import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.UpdaterStatus
 import com.example.data.model.UpdaterUiState
 import com.example.ui.components.AvatarActionButton
+import com.example.ui.components.BeginnerFeedbackBanner
+import com.example.ui.components.GitHubFeedbackAction
+import com.example.ui.components.SciFiInstallDeck
+import com.example.ui.components.SciFiInstallPresets
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.CyanSpark
 import com.example.ui.theme.EmeraldSync
@@ -117,9 +125,13 @@ fun UpdaterScreen(
     userDisplayName: String?,
     viewModel: UpdaterViewModel,
     onOpenSettings: () -> Unit,
+    initialSubTab: Int = 0,
+    onOpenGitHubTokens: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0 = App Updates, 1 = GitHub Updates
+    var scifiPreset by remember { mutableStateOf(SciFiInstallPresets.pickNextPreset(context)) }
     var repoDraft by remember(state.repoFullName) { mutableStateOf(state.repoFullName) }
     val matchingRepo = remember(connectedRepos, repoDraft) {
         connectedRepos.firstOrNull { it.fullName.equals(repoDraft.trim(), ignoreCase = true) }
@@ -140,12 +152,16 @@ fun UpdaterScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Updates & CI",
+                        text = if (subTab == 0) "App Updates" else "GitHub Updates",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "GitHub Actions auto-build · Live changelog",
+                        text = if (subTab == 0) {
+                            "Installed APK version, downloads & release notes"
+                        } else {
+                            "Repo sync, CI workflows, auto-push & build runs"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -166,271 +182,92 @@ fun UpdaterScreen(
             }
         }
 
-        // Animated Hero Status Orb Card
+        // Dedicated segmented switcher: App Updates vs GitHub Updates
         item {
-            UpdaterHeroCard(
-                status = state.status,
-                lastCheckedMs = state.lastCheckedMs,
-                onCheckNow = { viewModel.saveAndCheckRepo(repoDraft) },
-                onDownload = { release -> viewModel.downloadAndPrepareUpdate(context, release) },
-                onCancelDownload = viewModel::cancelDownload,
-                onInstall = { path -> viewModel.installDownloadedApk(context, path) },
-            )
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SegmentedButton(
+                    selected = subTab == 0,
+                    onClick = { subTab = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    modifier = Modifier.testTag("updates_tab_app"),
+                ) {
+                    Text("App Updates", maxLines = 1)
+                }
+                SegmentedButton(
+                    selected = subTab == 1,
+                    onClick = { subTab = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    modifier = Modifier.testTag("updates_tab_github"),
+                ) {
+                    Text("GitHub Updates", maxLines = 1)
+                }
+            }
         }
 
-        // Transient notice banner
+        // Beginner-friendly transient banner
         if (state.actionBanner != null) {
             item {
+                val lower = state.actionBanner.lowercase()
+                val isErr = "error" in lower || "fail" in lower || "denied" in lower || "403" in lower || "401" in lower || "couldn't" in lower
                 AnimatedVisibility(visible = true, enter = fadeIn() + expandVertically()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = state.actionBanner,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = viewModel::clearBanner) {
-                                Text("OK")
+                    BeginnerFeedbackBanner(
+                        isError = isErr,
+                        rawMessage = state.actionBanner,
+                        onAction = { action ->
+                            when (action) {
+                                GitHubFeedbackAction.FIX_TOKEN -> onOpenGitHubTokens()
+                                GitHubFeedbackAction.RETRY -> viewModel.saveAndCheckRepo(repoDraft)
+                                GitHubFeedbackAction.PICK_REPO -> subTab = 1
+                                GitHubFeedbackAction.OPEN_GITHUB_UPDATES -> subTab = 1
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Meaningful Build Telemetry Grid
-        item {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                TelemetryTile(
-                    label = "INSTALLED",
-                    value = "v${BuildConfig.VERSION_NAME}",
-                    sub = "Build #${BuildConfig.VERSION_CODE}",
-                    accent = CyanSpark,
-                    modifier = Modifier.weight(1f),
-                )
-                TelemetryTile(
-                    label = "RELEASES",
-                    value = state.releases.size.toString(),
-                    sub = state.releases.firstOrNull()?.tagName ?: "None yet",
-                    accent = IndigoPrism,
-                    modifier = Modifier.weight(1f),
-                )
-                TelemetryTile(
-                    label = "CI RUNS",
-                    value = state.workflowRuns.size.toString(),
-                    sub = state.workflowRuns.firstOrNull()?.conclusion?.uppercase()
-                        ?: state.workflowRuns.firstOrNull()?.status?.uppercase()
-                        ?: "Idle",
-                    accent = EmeraldSync,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        // Update Source & Automation Controls
-        item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(16.dp),
-                ) {
-                    Text(
-                        text = "GitHub Release Source",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    OutlinedTextField(
-                        value = repoDraft,
-                        onValueChange = {
-                            repoDraft = it
-                            viewModel.updateRepoInput(it)
                         },
-                        label = { Text("Repository (owner/repo)") },
-                        placeholder = { Text("username/studio-mobile") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("updater_repo_input"),
+                        onDismiss = viewModel::clearBanner,
                     )
-
-                    if (connectedRepos.isNotEmpty()) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        ) {
-                            connectedRepos.take(12).forEach { repo ->
-                                FilterChip(
-                                    selected = repoDraft.equals(repo.fullName, ignoreCase = true),
-                                    onClick = {
-                                        repoDraft = repo.fullName
-                                        viewModel.saveAndCheckRepo(repo.fullName)
-                                    },
-                                    label = { Text(repo.name, maxLines = 1) },
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Button(
-                            onClick = { viewModel.saveAndCheckRepo(repoDraft) },
-                            enabled = repoDraft.isNotBlank() && state.status !is UpdaterStatus.Checking,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("updater_check_button"),
-                        ) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Check Now")
-                        }
-                        if (isGitHubConnected && matchingRepo != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.pushAutoReleaseWorkflow(matchingRepo, matchingRepo.defaultBranch)
-                                },
-                                enabled = !state.isWorkflowPushing,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("push_workflow_button"),
-                            ) {
-                                if (state.isWorkflowPushing) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                } else {
-                                    Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Add CI")
-                                }
-                            }
-                        }
-                    }
-
-                    // Direct Push Auto-Update + Separate Unique AI Update Window trigger
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Button(
-                            onClick = {
-                                val target = matchingRepo
-                                if (target != null) {
-                                    viewModel.pushAutoUpdate(target, target.defaultBranch)
-                                } else {
-                                    viewModel.openAiUpdateWindow(forceRegenerate = true)
-                                }
-                            },
-                            enabled = !state.isAutoUpdateDispatching,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("push_auto_update_button"),
-                        ) {
-                            if (state.isAutoUpdateDispatching) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Pushing…")
-                            } else {
-                                Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (matchingRepo != null) "Push Auto-Update" else "Preview AI Update")
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.openAiUpdateWindow(forceRegenerate = true) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("ai_update_studio_button"),
-                        ) {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("AI Window")
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Outlined.AutoMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-check on launch", style = MaterialTheme.typography.titleSmall)
-                            Text("Check GitHub Releases when app opens", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = state.autoCheckEnabled,
-                            onCheckedChange = viewModel::toggleAutoCheck,
-                            modifier = Modifier.testTag("auto_check_switch"),
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, tint = EmeraldSync, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-push file changes", style = MaterialTheme.typography.titleSmall)
-                            Text("Commit & trigger CI build on save for linked projects", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked = state.autoPushEnabled,
-                            onCheckedChange = viewModel::toggleAutoPush,
-                            modifier = Modifier.testTag("auto_push_switch"),
-                        )
-                    }
                 }
             }
         }
 
-        // GitHub Actions Recent Runs
-        if (state.workflowRuns.isNotEmpty()) {
+        if (subTab == 0) {
+            // --- SCI-FI FUTURISTIC APP UPDATES & INSTALL VIEW ---
             item {
-                Text(
-                    text = "Recent GitHub Actions Builds",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+                SciFiInstallDeck(
+                    preset = scifiPreset,
+                    status = state.status,
+                    lastCheckedMs = state.lastCheckedMs,
+                    onShuffleLook = {
+                        scifiPreset = SciFiInstallPresets.nextAfter(scifiPreset, context)
+                    },
+                    onCheckNow = { viewModel.saveAndCheckRepo(repoDraft) },
+                    onDownload = { release -> viewModel.downloadAndPrepareUpdate(context, release) },
+                    onCancelDownload = viewModel::cancelDownload,
+                    onInstall = { path -> viewModel.installDownloadedApk(context, path) },
                 )
             }
-            items(state.workflowRuns.take(4), key = { it.id }) { run ->
-                WorkflowRunCard(run)
+
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TelemetryTile(
+                        label = "INSTALLED",
+                        value = "v${BuildConfig.VERSION_NAME}",
+                        sub = "Build #${BuildConfig.VERSION_CODE}",
+                        accent = CyanSpark,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TelemetryTile(
+                        label = "LATEST APK",
+                        value = state.releases.firstOrNull()?.tagName ?: "None",
+                        sub = "${state.releases.size} release(s)",
+                        accent = IndigoPrism,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-        }
 
-        // Release History & Changelog Timeline
-        item {
-            Text(
-                text = if (state.releases.isEmpty()) "Release Changelog" else "Release History & Changelog (${state.releases.size})",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-
-        if (state.releases.isEmpty()) {
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -439,39 +276,387 @@ fun UpdaterScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp),
                     ) {
-                        Text(
-                            text = "How auto-updates work",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "1. Push this project to your GitHub repo (includes .github/workflows/android-release.yml).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "2. Every push to main automatically builds a new APK and publishes a GitHub Release with commit changelog.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "3. Open this Updates tab to view changes, download the APK with live progress, and install.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.AutoMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-check on launch", style = MaterialTheme.typography.titleSmall)
+                                Text("Look for new app versions when Studio opens", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(
+                                checked = state.autoCheckEnabled,
+                                onCheckedChange = viewModel::toggleAutoCheck,
+                                modifier = Modifier.testTag("auto_check_switch"),
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Button(
+                                onClick = { viewModel.saveAndCheckRepo(repoDraft) },
+                                enabled = repoDraft.isNotBlank() && state.status !is UpdaterStatus.Checking,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("updater_check_button"),
+                            ) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Check App")
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.openAiUpdateWindow(forceRegenerate = true) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("ai_update_studio_button"),
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("AI Window")
+                            }
+                        }
+                        if (repoDraft.isBlank()) {
+                            TextButton(onClick = { subTab = 1 }) {
+                                Text("No release repo selected yet → Open GitHub Updates")
+                            }
+                        }
                     }
                 }
             }
-        } else {
-            items(state.releases, key = { it.id }) { release ->
-                ReleaseChangelogCard(
-                    release = release,
-                    isLatest = release.id == state.releases.firstOrNull()?.id,
-                    onDownload = { viewModel.downloadAndPrepareUpdate(context, release) },
+
+            item {
+                Text(
+                    text = if (state.releases.isEmpty()) "Release Changelog" else "App Release History (${state.releases.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
                 )
+            }
+
+            if (state.releases.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(16.dp),
+                        ) {
+                            Text(
+                                text = "How App Updates work",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "1. Open the GitHub Updates tab above and choose the repository that builds your APK.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "2. Whenever a new APK release is published, it shows up right here with release notes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "3. Tap Download & Update to install directly on your phone.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(state.releases, key = { it.id }) { release ->
+                    ReleaseChangelogCard(
+                        release = release,
+                        isLatest = release.id == state.releases.firstOrNull()?.id,
+                        onDownload = { viewModel.downloadAndPrepareUpdate(context, release) },
+                    )
+                }
+            }
+        } else {
+            // --- GITHUB UPDATES & CI VIEW ---
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TelemetryTile(
+                        label = "CONNECTED",
+                        value = if (isGitHubConnected) "Active" else "Off",
+                        sub = "${connectedRepos.size} repo(s)",
+                        accent = if (isGitHubConnected) EmeraldSync else AmberThink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TelemetryTile(
+                        label = "CI BUILDS",
+                        value = state.workflowRuns.size.toString(),
+                        sub = state.workflowRuns.firstOrNull()?.conclusion?.uppercase()
+                            ?: state.workflowRuns.firstOrNull()?.status?.uppercase()
+                            ?: "Idle",
+                        accent = IndigoPrism,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(16.dp),
+                    ) {
+                        Text(
+                            text = "GitHub Source & CI Pipeline",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Pick your repository below to push code updates, add the Android APK auto-build workflow, and monitor GitHub Actions builds.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = repoDraft,
+                            onValueChange = {
+                                repoDraft = it
+                                viewModel.updateRepoInput(it)
+                            },
+                            label = { Text("Repository (owner/repo)") },
+                            placeholder = { Text("username/studio-mobile") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("updater_repo_input"),
+                        )
+
+                        if (connectedRepos.isNotEmpty()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            ) {
+                                connectedRepos.take(12).forEach { repo ->
+                                    FilterChip(
+                                        selected = repoDraft.equals(repo.fullName, ignoreCase = true),
+                                        onClick = {
+                                            repoDraft = repo.fullName
+                                            viewModel.saveAndCheckRepo(repo.fullName)
+                                        },
+                                        label = { Text(repo.name, maxLines = 1) },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.latestRepoCommitSha != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (state.hasNewRepoChanges) {
+                                    EmeraldSync.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (state.hasNewRepoChanges) EmeraldSync.copy(alpha = 0.55f)
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(10.dp),
+                                ) {
+                                    Text(
+                                        text = if (state.hasNewRepoChanges) {
+                                            "NEW REPO CHANGES DETECTED"
+                                        } else {
+                                            "REPO MATCHES LAST BUILD"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (state.hasNewRepoChanges) EmeraldSync else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("Latest: ${state.latestRepoCommitSha.take(7)}")
+                                            if (!state.latestRepoCommitMessage.isNullOrBlank()) {
+                                                append(" · ${state.latestRepoCommitMessage}")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (state.lastBuiltCommitSha != null) {
+                                        Text(
+                                            text = "Last built: ${state.lastBuiltCommitSha.take(7)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Button(
+                                onClick = {
+                                    val target = matchingRepo
+                                    if (target != null) {
+                                        viewModel.pushAutoUpdate(target, target.defaultBranch, force = false)
+                                    } else {
+                                        viewModel.saveAndCheckRepo(repoDraft)
+                                    }
+                                },
+                                enabled = !state.isAutoUpdateDispatching && (matchingRepo != null || repoDraft.isNotBlank()),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("push_auto_update_button"),
+                            ) {
+                                if (state.isAutoUpdateDispatching) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Checking…")
+                                } else {
+                                    Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        when {
+                                            matchingRepo == null -> "Sync Repo"
+                                            state.hasNewRepoChanges -> "Build New Changes"
+                                            else -> "Push Auto-Update"
+                                        }
+                                    )
+                                }
+                            }
+                            if (isGitHubConnected && matchingRepo != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.pushAutoReleaseWorkflow(matchingRepo, matchingRepo.defaultBranch)
+                                    },
+                                    enabled = !state.isWorkflowPushing,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("push_workflow_button"),
+                                ) {
+                                    if (state.isWorkflowPushing) {
+                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    } else {
+                                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Add CI")
+                                    }
+                                }
+                            }
+                        }
+
+                        if (matchingRepo != null && state.latestRepoCommitSha != null && !state.hasNewRepoChanges) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.pushAutoUpdate(matchingRepo, matchingRepo.defaultBranch, force = true)
+                                },
+                                enabled = !state.isAutoUpdateDispatching,
+                            ) {
+                                Text("No new commits detected — Force Rebuild anyway")
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, tint = EmeraldSync, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-push file changes", style = MaterialTheme.typography.titleSmall)
+                                Text("Commit & trigger CI build on save for linked projects", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(
+                                checked = state.autoPushEnabled,
+                                onCheckedChange = viewModel::toggleAutoPush,
+                                modifier = Modifier.testTag("auto_push_switch"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Recent GitHub Actions Builds",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { viewModel.saveAndCheckRepo(repoDraft) }) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Refresh")
+                    }
+                }
+            }
+
+            if (state.workflowRuns.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(16.dp),
+                        ) {
+                            Text(
+                                text = "No GitHub CI builds yet",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "Select a connected repo above and tap 'Add CI' to set up automatic APK builds on GitHub Actions.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (!isGitHubConnected) {
+                                TextButton(onClick = onOpenGitHubTokens) {
+                                    Text("Connect GitHub Token →")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(state.workflowRuns.take(8), key = { it.id }) { run ->
+                    WorkflowRunCard(run)
+                }
             }
         }
     }

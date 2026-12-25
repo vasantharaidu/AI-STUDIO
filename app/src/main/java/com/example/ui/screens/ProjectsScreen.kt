@@ -21,9 +21,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -31,6 +34,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,6 +64,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.AppDatabaseMode
+import com.example.core.ProjectIsolationConfig
+import com.example.core.ProjectIsolationStore
 import com.example.data.model.ProjectFile
 import com.example.data.model.ProjectStack
 import com.example.data.model.StudioProject
@@ -73,14 +81,16 @@ fun ProjectsScreen(
     projectsState: UiDataState<List<StudioProject>>,
     selectedProjectId: String?,
     projectFilesState: UiDataState<List<ProjectFile>>,
+    isolationConfigs: Map<String, ProjectIsolationConfig> = emptyMap(),
     userPhotoUrl: String?,
     userDisplayName: String?,
     onSelectProject: (String?) -> Unit,
-    onCreateProject: (String, String, ProjectStack) -> Unit,
+    onCreateProject: (name: String, desc: String, stack: ProjectStack, dbMode: AppDatabaseMode, dbNamespace: String, customHost: String) -> Unit,
     onDeleteProject: (String) -> Unit,
     onSaveFile: (projectId: String, fileId: String?, path: String, lang: String, content: String) -> Unit,
     onDeleteFile: (projectId: String, fileId: String) -> Unit,
     onSendFileToBuild: (fileName: String, content: String) -> Unit,
+    onOpenInBuildCoach: (projectId: String) -> Unit = {},
     onOpenGitHubPush: (projectId: String) -> Unit,
     onOpenGitHubRepos: () -> Unit = {},
     onOpenSettings: () -> Unit,
@@ -94,6 +104,7 @@ fun ProjectsScreen(
         BackHandler { onSelectProject(null) }
         ProjectDetailView(
             project = activeProject,
+            isolationConfig = isolationConfigs[activeProject.id],
             filesState = projectFilesState,
             onBack = { onSelectProject(null) },
             onSaveFile = { id, path, lang, content ->
@@ -101,6 +112,7 @@ fun ProjectsScreen(
             },
             onDeleteFile = { fileId -> onDeleteFile(activeProject.id, fileId) },
             onSendFileToBuild = onSendFileToBuild,
+            onOpenInBuildCoach = { onOpenInBuildCoach(activeProject.id) },
             onPushToGitHub = { onOpenGitHubPush(activeProject.id) },
             onCopyFeedback = onCopyFeedback,
             modifier = modifier,
@@ -208,7 +220,9 @@ fun ProjectsScreen(
                             items(filtered, key = { it.id }) { project ->
                                 ProjectCard(
                                     project = project,
+                                    isolationConfig = isolationConfigs[project.id],
                                     onOpen = { onSelectProject(project.id) },
+                                    onCoach = { onOpenInBuildCoach(project.id) },
                                     onPush = { onOpenGitHubPush(project.id) },
                                     onDelete = { onDeleteProject(project.id) },
                                 )
@@ -234,8 +248,8 @@ fun ProjectsScreen(
 
     if (showCreateDialog) {
         CreateProjectDialog(
-            onCreate = { name, desc, stack ->
-                onCreateProject(name, desc, stack)
+            onCreate = { name, desc, stack, dbMode, dbNamespace, customHost ->
+                onCreateProject(name, desc, stack, dbMode, dbNamespace, customHost)
                 showCreateDialog = false
             },
             onDismiss = { showCreateDialog = false },
@@ -246,7 +260,9 @@ fun ProjectsScreen(
 @Composable
 private fun ProjectCard(
     project: StudioProject,
+    isolationConfig: ProjectIsolationConfig?,
     onOpen: () -> Unit,
+    onCoach: () -> Unit,
     onPush: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -272,13 +288,47 @@ private fun ProjectCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
+                if (isolationConfig != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = EmeraldSync.copy(alpha = 0.14f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = null,
+                                tint = EmeraldSync,
+                                modifier = Modifier.size(11.dp),
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = isolationConfig.summaryBadge(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSync,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
                     text = "${project.fileCount} file(s)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
+                IconButton(onClick = onCoach) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = "Open in AI Coach",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
                 IconButton(onClick = onPush) {
                     Icon(
                         imageVector = Icons.Outlined.CloudUpload,
@@ -310,6 +360,16 @@ private fun ProjectCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isolationConfig != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "DB: ${isolationConfig.dbNamespace} (separate, safe)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -345,11 +405,13 @@ private fun ProjectCard(
 @Composable
 private fun ProjectDetailView(
     project: StudioProject,
+    isolationConfig: ProjectIsolationConfig?,
     filesState: UiDataState<List<ProjectFile>>,
     onBack: () -> Unit,
     onSaveFile: (fileId: String?, path: String, lang: String, content: String) -> Unit,
     onDeleteFile: (String) -> Unit,
     onSendFileToBuild: (String, String) -> Unit,
+    onOpenInBuildCoach: () -> Unit,
     onPushToGitHub: () -> Unit,
     onCopyFeedback: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -369,38 +431,72 @@ private fun ProjectDetailView(
                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back to projects")
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = project.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = project.githubRepoFullName?.let { "Linked: $it" } ?: project.stackEnum().label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (project.githubRepoFullName != null) EmeraldSync else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Button(
-                        onClick = onPushToGitHub,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .testTag("project_push_github_button"),
+                Column(modifier = Modifier.padding(bottom = if (isolationConfig != null) 8.dp else 0.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                     ) {
-                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Push")
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back to projects")
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = project.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = project.githubRepoFullName?.let { "Linked: $it" } ?: project.stackEnum().label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (project.githubRepoFullName != null) EmeraldSync else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = onOpenInBuildCoach,
+                            modifier = Modifier.testTag("project_open_ai_coach_button"),
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Coach")
+                        }
+                        Button(
+                            onClick = onPushToGitHub,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .testTag("project_push_github_button"),
+                        ) {
+                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Push")
+                        }
+                    }
+                    if (isolationConfig != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldSync.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Outlined.Shield, contentDescription = null, tint = EmeraldSync, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "${isolationConfig.summaryBadge()} · ${isolationConfig.dbNamespace} (isolated from other apps)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSync,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -535,32 +631,45 @@ private fun ProjectDetailView(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateProjectDialog(
-    onCreate: (String, String, ProjectStack) -> Unit,
+    onCreate: (name: String, desc: String, stack: ProjectStack, dbMode: AppDatabaseMode, dbNamespace: String, customHost: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
     var stack by remember { mutableStateOf(ProjectStack.ANDROID) }
+    var dbMode by remember { mutableStateOf(AppDatabaseMode.ROOM_LOCAL) }
+    var customHost by remember { mutableStateOf("") }
+    var customNamespace by remember { mutableStateOf("") }
+    val generatedId = remember(name) {
+        ProjectIsolationStore.generateDbNamespace(name.ifBlank { "my_app" })
+    }
+    val effectiveNamespace = customNamespace.trim().ifBlank { generatedId }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.projects_new)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Project name") },
+                    label = { Text("App / Project name") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_project_name_input"),
                 )
                 OutlinedTextField(
                     value = desc,
                     onValueChange = { desc = it },
                     label = { Text("Description (optional)") },
-                    maxLines = 3,
+                    maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text("App Stack", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProjectStack.entries.forEach { option ->
                         FilterChip(
@@ -570,14 +679,97 @@ private fun CreateProjectDialog(
                         )
                     }
                 }
+
+                // Isolated Database Setup
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = EmeraldSync.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, EmeraldSync.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = EmeraldSync, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Isolated Database Setup",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = EmeraldSync,
+                            )
+                        }
+                        Text(
+                            text = "Creates this app with its own separate database instead of a shared pooled DB, so it never affects your other apps.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            AppDatabaseMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = dbMode == mode,
+                                    onClick = { dbMode = mode },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    },
+                                    label = { Text(mode.shortLabel, maxLines = 1) },
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${dbMode.tierBadge} · ${dbMode.isolationNote}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = customNamespace,
+                            onValueChange = { customNamespace = it },
+                            label = { Text("Unique DB ID / Namespace") },
+                            placeholder = { Text(generatedId) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (dbMode != AppDatabaseMode.ROOM_LOCAL) {
+                            OutlinedTextField(
+                                value = customHost,
+                                onValueChange = { customHost = it },
+                                label = {
+                                    Text(
+                                        when (dbMode) {
+                                            AppDatabaseMode.FIRESTORE_SEPARATE -> "Separate Firebase Project ID (optional)"
+                                            AppDatabaseMode.SUPABASE_SEPARATE -> "Supabase Project URL (optional)"
+                                            else -> "Dedicated DB Host / URL (optional)"
+                                        }
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onCreate(name.trim(), desc.trim(), stack) },
+                onClick = {
+                    onCreate(
+                        name.trim(),
+                        desc.trim(),
+                        stack,
+                        dbMode,
+                        effectiveNamespace,
+                        customHost.trim(),
+                    )
+                },
                 enabled = name.isNotBlank(),
+                modifier = Modifier.testTag("confirm_create_project_button"),
             ) {
-                Text("Create")
+                Text("Create Separate App")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

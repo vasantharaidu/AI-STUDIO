@@ -9,6 +9,8 @@ import com.example.data.model.ProjectStack
 import com.example.data.model.StudioProject
 import com.example.data.remote.GitHubRepository
 import com.example.data.repository.StudioRepository
+import com.example.data.repository.ThemePackCatalog
+import com.example.data.repository.ThemePackSpec
 import com.example.ui.state.GitHubUiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -145,6 +147,8 @@ class GitHubViewModel(
                 }
         }
     }
+
+    fun getActiveTokenForProfile(): String? = activeToken
 
     fun disconnect() {
         tokenStore.clearGitHubToken(userId)
@@ -531,6 +535,147 @@ class GitHubViewModel(
                         errorMessage = err.localizedMessage ?: "Failed to commit $normalizedPath.",
                     )
                 }
+            }
+        }
+    }
+
+    fun pushBinaryFile(
+        path: String,
+        bytes: ByteArray,
+        commitMessage: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        val token = activeToken ?: run {
+            _uiState.update { it.copy(errorMessage = "Connect your GitHub account first.") }
+            return
+        }
+        val repo = _uiState.value.selectedRepo ?: run {
+            _uiState.update { it.copy(errorMessage = "Select a target repository first.") }
+            return
+        }
+        val branch = _uiState.value.selectedBranch.ifBlank { repo.defaultBranch }
+        val normalizedPath = path.trim().trimStart('/').replace('\\', '/')
+        if (normalizedPath.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Enter a target file path in the repository.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPushingFile = true, errorMessage = null, infoMessage = null) }
+            gitHubRepository.pushBinaryOrLargeFile(
+                token = token,
+                repo = repo,
+                branch = branch,
+                path = normalizedPath,
+                bytes = bytes,
+                commitMessage = commitMessage,
+            ).onSuccess { res ->
+                val kb = (bytes.size / 1024.0)
+                val sizeLabel = if (kb >= 1024.0) String.format("%.2f MB", kb / 1024.0) else "${bytes.size / 1024} KB"
+                _uiState.update {
+                    it.copy(
+                        isPushingFile = false,
+                        lastPushResult = res,
+                        infoMessage = "Committed $normalizedPath ($sizeLabel) to ${repo.fullName}@$branch (${res.commitSha.take(7)}).",
+                    )
+                }
+                loadBranches(repo)
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isPushingFile = false,
+                        errorMessage = err.localizedMessage ?: "Failed to commit $normalizedPath.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun checkRemoteThemePacks(
+        repo: GitHubRepo? = _uiState.value.selectedRepo,
+        branch: String? = _uiState.value.selectedBranch,
+        onResult: (packs: List<ThemePackSpec>, statusMessage: String) -> Unit,
+    ) {
+        val token = activeToken
+        if (token.isNullOrBlank()) {
+            onResult(emptyList(), "Connect GitHub to check for remote theme pack updates. Showing ${ThemePackCatalog.builtInPacks.size} built-in packs.")
+            return
+        }
+        if (repo == null) {
+            onResult(emptyList(), "Select a GitHub repo first to check ${ThemePackCatalog.MANIFEST_FILENAME}. Showing ${ThemePackCatalog.builtInPacks.size} built-in packs.")
+            return
+        }
+        val targetBranch = branch.orEmpty().ifBlank { repo.defaultBranch }
+        viewModelScope.launch {
+            gitHubRepository.fetchFileText(
+                token = token,
+                owner = repo.owner.login,
+                repo = repo.name,
+                path = ThemePackCatalog.MANIFEST_FILENAME,
+                branch = targetBranch,
+            ).onSuccess { jsonText ->
+                val parsed = ThemePackCatalog.parseRemoteManifest(jsonText)
+                if (parsed.isEmpty()) {
+                    onResult(
+                        emptyList(),
+                        "Found ${ThemePackCatalog.MANIFEST_FILENAME} in ${repo.name}, but no valid packs were listed.",
+                    )
+                } else {
+                    onResult(
+                        parsed,
+                        "Synced ${parsed.size} theme pack(s) from ${repo.fullName}@$targetBranch.",
+                    )
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage.orEmpty()
+                if (msg.contains("404") || msg.contains("Not Found", ignoreCase = true)) {
+                    onResult(
+                        emptyList(),
+                        "Built-in catalog up to date (${ThemePackCatalog.builtInPacks.size} packs · v${ThemePackCatalog.CATALOG_VERSION}). No ${ThemePackCatalog.MANIFEST_FILENAME} found in ${repo.name} yet.",
+                    )
+                } else {
+                    onResult(
+                        emptyList(),
+                        "Update check failed: ${msg.ifBlank { "Network or permission error." }}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun pushThemePacksManifest(
+        repo: GitHubRepo? = _uiState.value.selectedRepo,
+        branch: String? = _uiState.value.selectedBranch,
+        onDone: (String) -> Unit,
+    ) {
+        val token = activeToken
+        if (token.isNullOrBlank()) {
+            onDone("Connect GitHub first to publish ${ThemePackCatalog.MANIFEST_FILENAME}.")
+            return
+        }
+        if (repo == null) {
+            onDone("Select a GitHub repo first to publish ${ThemePackCatalog.MANIFEST_FILENAME}.")
+            return
+        }
+        val targetBranch = branch.orEmpty().ifBlank { repo.defaultBranch }
+        val json = ThemePackCatalog.exportCatalogJson()
+        val file = ProjectFile(
+            id = "theme_manifest",
+            path = ThemePackCatalog.MANIFEST_FILENAME,
+            language = "json",
+            content = json,
+        )
+        viewModelScope.launch {
+            gitHubRepository.pushFiles(
+                token = token,
+                repo = repo,
+                branch = targetBranch,
+                commitMessage = "chore: publish Studio Mobile theme packs catalog (v${ThemePackCatalog.CATALOG_VERSION})",
+                files = listOf(file),
+            ).onSuccess { res ->
+                onDone("Published ${ThemePackCatalog.MANIFEST_FILENAME} to ${repo.fullName}@$targetBranch (${res.commitSha.take(7)}).")
+            }.onFailure { err ->
+                onDone("Could not publish manifest: ${err.localizedMessage ?: "GitHub error"}")
             }
         }
     }

@@ -82,6 +82,8 @@ import com.example.data.model.ProjectFile
 import com.example.data.model.StudioProject
 import com.example.data.model.UiDataState
 import com.example.ui.components.AvatarActionButton
+import com.example.ui.components.BeginnerFeedbackBanner
+import com.example.ui.components.GitHubFeedbackAction
 import com.example.ui.state.GitHubUiState
 import com.example.ui.theme.CodeBlockBgDark
 import com.example.ui.theme.CodeTextStyle
@@ -104,6 +106,7 @@ fun GitHubScreen(
     onOpenSettings: () -> Unit,
     isWorkflowPushing: Boolean = false,
     onPushWorkflow: (repo: GitHubRepo, branch: String) -> Unit = { _, _ -> },
+    onOpenGitHubUpdates: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var modeTab by remember(initialModeTab) { mutableIntStateOf(initialModeTab) } // 0 = Repos, 1 = Push, 2 = Secrets
@@ -169,38 +172,33 @@ fun GitHubScreen(
             )
         }
 
-        // Error / Info feedback strip
+        // Beginner-friendly Error / Success feedback cards
         state.errorMessage?.let { msg ->
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
+            BeginnerFeedbackBanner(
+                isError = true,
+                rawMessage = msg,
+                onAction = { action ->
+                    when (action) {
+                        GitHubFeedbackAction.FIX_TOKEN -> showReplaceTokenDialog = true
+                        GitHubFeedbackAction.PICK_REPO -> modeTab = 0
+                        GitHubFeedbackAction.RETRY -> gitHubViewModel.refreshRepositories()
+                        GitHubFeedbackAction.OPEN_GITHUB_UPDATES -> onOpenGitHubUpdates()
+                    }
+                },
+                onDismiss = gitHubViewModel::clearNotices,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
         state.infoMessage?.let { msg ->
-            Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
+            BeginnerFeedbackBanner(
+                isError = false,
+                rawMessage = msg,
+                onAction = { action ->
+                    if (action == GitHubFeedbackAction.OPEN_GITHUB_UPDATES) onOpenGitHubUpdates()
+                },
+                onDismiss = gitHubViewModel::clearNotices,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
 
         if (!state.isConnected) {
@@ -267,6 +265,8 @@ fun GitHubScreen(
                     onCommitAndPush = { projId, files, msg ->
                         gitHubViewModel.pushProjectFiles(projId, files, msg)
                     },
+                    onCommitLargeFile = gitHubViewModel::pushBinaryFile,
+                    onOpenGitHubUpdates = onOpenGitHubUpdates,
                     modifier = Modifier.weight(1f),
                 )
             } else if (inspectingRepo && state.selectedRepo != null) {

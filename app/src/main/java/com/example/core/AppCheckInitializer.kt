@@ -149,3 +149,14 @@ fun getFirebaseAppId(context: Context): String? {
         null
     }
 }
+
+fun getFirebaseProjectId(context: Context): String? {
+    return try {
+        val app = FirebaseApp.getApps(context).firstOrNull() ?: FirebaseApp.initializeApp(context) ?: return null
+        app.options.projectId?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to read Firebase Project ID: ${e.message}")
+        null
+    }
+}
+

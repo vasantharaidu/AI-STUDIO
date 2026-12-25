@@ -35,11 +35,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,7 +66,10 @@ import com.example.data.model.OutputMode
 import com.example.data.model.PromptTemplate
 import com.example.data.model.TemplateCategory
 import com.example.data.model.UiDataState
+import com.example.data.repository.DatabaseCatalog
 import com.example.data.repository.StarterCatalog
+import com.example.data.repository.ThemePackCatalog
+import com.example.data.repository.ThemePackSpec
 import com.example.ui.components.AvatarActionButton
 
 @Composable
@@ -71,6 +78,16 @@ fun PromptsScreen(
     userPhotoUrl: String?,
     userDisplayName: String?,
     onOpenTemplateInBuild: (PromptTemplate) -> Unit,
+    onOpenCustomPromptInBuild: (title: String, prompt: String, systemInstruction: String) -> Unit = { title, prompt, sys ->
+        onOpenTemplateInBuild(
+            PromptTemplate(
+                id = "hub_${title.hashCode()}",
+                title = title,
+                promptText = prompt,
+                systemInstruction = sys,
+            )
+        )
+    },
     onSaveTemplate: (
         id: String?,
         title: String,
@@ -82,9 +99,19 @@ fun PromptsScreen(
     ) -> Unit,
     onDeleteTemplate: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onCopyFeedback: (String) -> Unit = {},
+    initialHubTab: Int = 0,
+    remoteThemePacks: List<ThemePackSpec> = emptyList(),
+    isCheckingThemeUpdates: Boolean = false,
+    isGitHubConnected: Boolean = false,
+    linkedRepoName: String? = null,
+    themeUpdateStatusMessage: String? = null,
+    onCheckThemeUpdates: () -> Unit = {},
+    onPublishThemeManifest: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
+    var hubTab by remember(initialHubTab) { mutableIntStateOf(initialHubTab) } // 0 = Blueprints, 1 = Databases, 2 = Themes
     var selectedCategory by remember { mutableStateOf<TemplateCategory?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var editingTemplate by remember { mutableStateOf<PromptTemplate?>(null) }
@@ -124,12 +151,20 @@ fun PromptsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.prompts_title),
+                        text = when (hubTab) {
+                            1 -> "Databases"
+                            2 -> "Theme Packs"
+                            else -> stringResource(R.string.prompts_title)
+                        },
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "${customTemplates.size} saved · ${StarterCatalog.builtInTemplates.size} blueprints · ${TemplateCategory.entries.size} categories",
+                        text = when (hubTab) {
+                            1 -> "${DatabaseCatalog.allDatabases.size} options · Free-first & paid scale"
+                            2 -> "${ThemePackCatalog.builtInPacks.size + remoteThemePacks.count { r -> ThemePackCatalog.builtInPacks.none { it.id == r.id } }} packs · Live GitHub sync"
+                            else -> "${customTemplates.size} saved · ${StarterCatalog.builtInTemplates.size} blueprints · ${TemplateCategory.entries.size} categories"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -152,17 +187,68 @@ fun PromptsScreen(
                 )
             }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search ${combinedTemplates.size} prompts, apps, designs, Firebase…") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+            SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+            ) {
+                SegmentedButton(
+                    selected = hubTab == 0,
+                    onClick = { hubTab = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                    modifier = Modifier.testTag("hub_tab_blueprints"),
+                ) {
+                    Text("Blueprints", maxLines = 1)
+                }
+                SegmentedButton(
+                    selected = hubTab == 1,
+                    onClick = { hubTab = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                    modifier = Modifier.testTag("hub_tab_databases"),
+                ) {
+                    Text("Databases", maxLines = 1)
+                }
+                SegmentedButton(
+                    selected = hubTab == 2,
+                    onClick = { hubTab = 2 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                    modifier = Modifier.testTag("hub_tab_themes"),
+                ) {
+                    Text("Themes", maxLines = 1)
+                }
+            }
+
+            if (hubTab == 1) {
+                DatabasesHubPanel(
+                    onGenerateInBuild = onOpenCustomPromptInBuild,
+                    onCopyFeedback = onCopyFeedback,
+                    modifier = Modifier.weight(1f),
+                )
+            } else if (hubTab == 2) {
+                ThemePacksHubPanel(
+                    remotePacks = remoteThemePacks,
+                    isCheckingUpdates = isCheckingThemeUpdates,
+                    isGitHubConnected = isGitHubConnected,
+                    linkedRepoName = linkedRepoName,
+                    updateStatusMessage = themeUpdateStatusMessage,
+                    onCheckUpdates = onCheckThemeUpdates,
+                    onPublishManifest = onPublishThemeManifest,
+                    onGenerateThemeInBuild = onOpenCustomPromptInBuild,
+                    onCopyFeedback = onCopyFeedback,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search ${combinedTemplates.size} prompts, apps, designs, Firebase…") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
 
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -204,21 +290,24 @@ fun PromptsScreen(
                     )
                 }
             }
+            }
         }
 
-        FloatingActionButton(
-            onClick = {
-                editingTemplate = null
-                showEditor = true
-            },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(18.dp)
-                .testTag("create_template_fab"),
-        ) {
-            Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.prompts_new))
+        if (hubTab == 0) {
+            FloatingActionButton(
+                onClick = {
+                    editingTemplate = null
+                    showEditor = true
+                },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(18.dp)
+                    .testTag("create_template_fab"),
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.prompts_new))
+            }
         }
     }
 

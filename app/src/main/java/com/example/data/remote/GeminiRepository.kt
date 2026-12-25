@@ -10,7 +10,9 @@ import com.example.data.model.JsonSchemaField
 import com.example.data.model.OutputMode
 import com.example.data.model.SchemaFieldType
 import com.example.data.model.ThinkingOption
+import com.example.ui.state.CoachSuggestion
 import com.google.firebase.Firebase
+import org.json.JSONObject
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -279,6 +281,132 @@ class GeminiRepository {
 
         val latencyMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
         emit(StreamChunkEvent.Done(fullText = fullText, modelIdUsed = usedModelId, latencyMs = latencyMs))
+    }
+
+    suspend fun enhancePrompt(rawDraft: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val cleaned = rawDraft.trim()
+            val model = getOrCreateModel(
+                modelSpec = GeminiModelSpec.FLASH_LITE,
+                thinkingOption = ThinkingOption.MINIMAL,
+                params = GenerationParams(
+                    modelSpec = GeminiModelSpec.FLASH_LITE,
+                    thinkingOption = ThinkingOption.MINIMAL,
+                    systemInstruction = "You are an expert Android & full-stack prompt engineer. Return ONLY the improved, ready-to-run build prompt text with zero preamble, markdown fences, or commentary.",
+                    temperature = 0.7f,
+                    maxOutputTokens = 1024,
+                    outputMode = OutputMode.TEXT,
+                ),
+            )
+            val instruction = if (cleaned.isEmpty()) {
+                "Invent one creative, practical, beginner-friendly mobile app idea and write a crisp build prompt for it. Include: app name & goal, 4 core screens, Material 3 theme/color direction, recommended free-tier database (e.g., Firestore Spark, Supabase Free, or Room), and Kotlin/Jetpack Compose MVVM architecture."
+            } else {
+                "Expand and sharpen this rough app-building prompt into a clear, actionable engineering prompt (under 180 words). Preserve the user's goal, and add concrete screens, Material 3 design/theme suggestions, a free-tier-first database recommendation (e.g., Firestore Spark, Supabase Free, Neon, or Room), security/auth notes, and clean architecture:\n\n\"$cleaned\""
+            }
+            val response = withTimeout(PRIMARY_TIMEOUT_MS) {
+                model.generateContent(instruction)
+            }
+            val resultText = response.text?.trim().orEmpty()
+            if (resultText.isBlank()) {
+                Result.failure(IllegalStateException("AI returned an empty prompt. Try again."))
+            } else {
+                Result.success(resultText)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Prompt enhancement failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun suggestForLinkedApp(
+        projectName: String,
+        stackLabel: String,
+        description: String,
+        dbSummary: String,
+        repoName: String?,
+        recentSignals: List<String>,
+    ): Result<List<CoachSuggestion>> = withContext(Dispatchers.IO) {
+        try {
+            val suggestionSchema = Schema.obj(
+                properties = mapOf(
+                    "suggestions" to Schema.array(
+                        items = Schema.obj(
+                            properties = mapOf(
+                                "title" to Schema.string(description = "Short 3-6 word actionable suggestion title"),
+                                "reason" to Schema.string(description = "One friendly sentence explaining why this helps this app or designer"),
+                                "prompt" to Schema.string(description = "Ready-to-run build prompt tailored to this linked app"),
+                            ),
+                        ),
+                        description = "Exactly 3 tailored next-step suggestions for the linked app",
+                    )
+                )
+            )
+            val model = Firebase.ai.generativeModel(
+                modelName = GeminiModelSpec.FLASH_LITE.modelId,
+                generationConfig = generationConfig {
+                    temperature = 0.65f
+                    maxOutputTokens = 2048
+                    responseMimeType = "application/json"
+                    responseSchema = suggestionSchema
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = ThinkingOption.MINIMAL.sdkLevel
+                    }
+                },
+                systemInstruction = content {
+                    text("You are a friendly, beginner-focused app coach inside Studio Mobile. Analyze the user's linked app, its isolated database setup, and their recent work patterns, then propose exactly 3 practical, distinct next-step suggestions (e.g., UX/design polish, isolated DB schema/security, or feature/GitHub CI step). Never suggest using a shared pooled database across apps.")
+                },
+            )
+            val signalsBlock = if (recentSignals.isNotEmpty()) {
+                recentSignals.joinToString("\n") { "- $it" }
+            } else {
+                "- Fresh app designer exploring this project"
+            }
+            val userMsg = """
+                Linked App: $projectName
+                Stack: $stackLabel
+                Description: ${description.ifBlank { "No description yet" }}
+                Database Isolation: $dbSummary
+                GitHub Repo: ${repoName?.ifBlank { "Not linked yet" } ?: "Not linked yet"}
+                Recent User Activity & Needs:
+                $signalsBlock
+
+                Return exactly 3 personalized next-step suggestions for this specific app.
+            """.trimIndent()
+
+            val response = withTimeout(PRIMARY_TIMEOUT_MS) {
+                model.generateContent(userMsg)
+            }
+            val rawJson = response.text?.trim().orEmpty()
+            if (rawJson.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("AI Coach returned an empty response. Try again."))
+            }
+            val root = JSONObject(rawJson)
+            val arr = root.optJSONArray("suggestions")
+                ?: return@withContext Result.failure(IllegalStateException("Could not parse AI Coach suggestions."))
+            val parsed = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val reason = obj.optString("reason").trim()
+                    val prompt = obj.optString("prompt").trim()
+                    if (title.isNotBlank() && prompt.isNotBlank()) {
+                        add(CoachSuggestion(title = title, reason = reason, prompt = prompt))
+                    }
+                }
+            }.take(3)
+            if (parsed.isEmpty()) {
+                Result.failure(IllegalStateException("AI Coach didn't produce suggestions. Tap Refresh to try again."))
+            } else {
+                Result.success(parsed)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Linked-app coach suggestions failed", e)
+            Result.failure(e)
+        }
     }
 
     suspend fun loadScaledBitmap(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {

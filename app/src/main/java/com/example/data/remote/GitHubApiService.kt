@@ -666,6 +666,112 @@ class GitHubRepository {
         }
     }
 
+    /**
+     * Commits any text or binary file up to 25 MB directly to GitHub using base64 Git blobs.
+     * Supports images, JSON, keystores, archives, source code, and configs seamlessly.
+     */
+    suspend fun pushBinaryOrLargeFile(
+        token: String,
+        repo: GitHubRepo,
+        branch: String,
+        path: String,
+        bytes: ByteArray,
+        commitMessage: String,
+    ): Result<PushResult> = withContext(Dispatchers.IO) {
+        try {
+            val maxBytes = 25 * 1024 * 1024
+            require(bytes.isNotEmpty()) { "Selected file is empty." }
+            require(bytes.size <= maxBytes) { "File exceeds the 25 MB limit (${bytes.size / (1024 * 1024)} MB)." }
+            val normalizedPath = path.trim().trimStart('/').replace('\\', '/')
+            require(normalizedPath.isNotBlank() && !normalizedPath.contains("..")) {
+                "Invalid target path: $path"
+            }
+            val cleanMessage = commitMessage.trim().ifBlank { "chore: commit $normalizedPath from Studio Mobile" }
+            val service = buildService(token)
+            val owner = repo.owner.login
+            val repoName = repo.name
+            val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+            val existingHeadSha: String? = try {
+                service.getBranchRef(owner, repoName, branch).refObject.sha
+            } catch (e: HttpException) {
+                if (e.code() == 404 || e.code() == 409) null else throw e
+            }
+
+            if (existingHeadSha != null) {
+                val headCommit = service.getGitCommit(owner, repoName, existingHeadSha)
+                val blob = service.createBlob(
+                    owner,
+                    repoName,
+                    CreateBlobRequest(content = encoded, encoding = "base64"),
+                )
+                val newTree = service.createTree(
+                    owner,
+                    repoName,
+                    CreateTreeRequest(
+                        baseTree = headCommit.tree.sha,
+                        tree = listOf(CreateTreeEntry(path = normalizedPath, sha = blob.sha)),
+                    ),
+                )
+                val newCommit = service.createCommit(
+                    owner,
+                    repoName,
+                    CreateCommitRequest(
+                        message = cleanMessage,
+                        tree = newTree.sha,
+                        parents = listOf(existingHeadSha),
+                    ),
+                )
+                service.updateBranchRef(
+                    owner,
+                    repoName,
+                    branch,
+                    UpdateRefRequest(sha = newCommit.sha, force = false),
+                )
+                Result.success(
+                    PushResult(
+                        commitSha = newCommit.sha,
+                        commitUrl = newCommit.htmlUrl ?: "${repo.htmlUrl}/commit/${newCommit.sha}",
+                        pushedFileCount = 1,
+                        repoFullName = repo.fullName,
+                        branch = branch,
+                    )
+                )
+            } else {
+                val existingSha = try {
+                    service.getFileContent(owner, repoName, normalizedPath, branch).sha
+                } catch (_: HttpException) {
+                    null
+                }
+                val response = service.putFileContent(
+                    owner = owner,
+                    repo = repoName,
+                    path = normalizedPath,
+                    request = PutFileRequest(
+                        message = cleanMessage,
+                        content = encoded,
+                        branch = branch,
+                        sha = existingSha,
+                    ),
+                )
+                val sha = response.commit?.sha.orEmpty()
+                Result.success(
+                    PushResult(
+                        commitSha = sha,
+                        commitUrl = response.commit?.htmlUrl ?: "${repo.htmlUrl}/commit/$sha",
+                        pushedFileCount = 1,
+                        repoFullName = repo.fullName,
+                        branch = branch,
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
     suspend fun triggerWorkflowDispatch(
         token: String,
         owner: String,
@@ -691,6 +797,28 @@ class GitHubRepository {
                 throw HttpException(response)
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
+    suspend fun fetchLatestBranchCommit(
+        token: String,
+        owner: String,
+        repo: String,
+        branch: String,
+    ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        try {
+            val service = buildService(token)
+            val safeBranch = branch.ifBlank { "main" }
+            val ref = service.getBranchRef(owner, repo, safeBranch)
+            val sha = ref.refObject.sha
+            val msg = runCatching {
+                service.getGitCommit(owner, repo, sha).message.orEmpty().lineSequence().firstOrNull().orEmpty()
+            }.getOrDefault("")
+            Result.success(sha to msg)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

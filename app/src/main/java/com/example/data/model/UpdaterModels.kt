@@ -127,6 +127,10 @@ data class UpdaterUiState(
     val showAiUpdateWindow: Boolean = false,
     val aiUpdateState: AiUpdateGenState = AiUpdateGenState.Idle,
     val seenCodenames: List<String> = emptyList(),
+    val hasNewRepoChanges: Boolean = false,
+    val latestRepoCommitSha: String? = null,
+    val latestRepoCommitMessage: String? = null,
+    val lastBuiltCommitSha: String? = null,
     val actionBanner: String? = null,
 )
 

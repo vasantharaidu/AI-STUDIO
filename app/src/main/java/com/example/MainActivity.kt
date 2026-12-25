@@ -62,6 +62,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.PreferencesStore
+import com.example.core.ProjectIsolationStore
 import com.example.core.SecureTokenStore
 import com.example.core.attemptAutoSignIn
 import com.example.core.configureAppCheck
@@ -73,13 +74,14 @@ import com.example.data.remote.GeminiRepository
 import com.example.data.remote.GitHubRepository
 import com.example.data.remote.UpdaterRepository
 import com.example.data.repository.StudioRepository
+import com.example.data.repository.ThemePackSpec
 import com.example.ui.components.ConnectingExperienceOverlay
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BuildScreen
 import com.example.ui.screens.GitHubScreen
+import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.PromptsScreen
-import com.example.ui.screens.SettingsSheet
 import com.example.ui.screens.UpdaterScreen
 import com.example.ui.state.StudioTab
 import com.example.ui.theme.StudioMobileTheme
@@ -244,6 +246,8 @@ private fun StudioShell(
                     repository = StudioRepository(appContext),
                     geminiRepository = GeminiRepository(),
                     preferencesStore = prefsStore,
+                    userId = user.uid,
+                    isolationStore = ProjectIsolationStore(appContext),
                 )
             }
         },
@@ -281,6 +285,7 @@ private fun StudioShell(
     val buildState by studioViewModel.buildState.collectAsStateWithLifecycle()
     val projectsState by studioViewModel.projectsState.collectAsStateWithLifecycle()
     val selectedProjectId by studioViewModel.selectedProjectId.collectAsStateWithLifecycle()
+    val isolationConfigs by studioViewModel.isolationConfigs.collectAsStateWithLifecycle()
     val projectFilesState by studioViewModel.projectFilesState.collectAsStateWithLifecycle()
     val sessionsState by studioViewModel.sessionsState.collectAsStateWithLifecycle()
     val templatesState by studioViewModel.templatesState.collectAsStateWithLifecycle()
@@ -294,7 +299,29 @@ private fun StudioShell(
 
     var activeTab by remember { mutableStateOf(StudioTab.BUILD) }
     var gitHubInitialSubTab by remember { mutableIntStateOf(0) }
+    var promptsInitialSubTab by remember { mutableIntStateOf(0) }
+    var updatesInitialSubTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
+
+    // Live Theme Packs update state (backed by theme-packs.json in selected GitHub repo)
+    var remoteThemePacks by remember { mutableStateOf<List<ThemePackSpec>>(emptyList()) }
+    var isCheckingThemeUpdates by remember { mutableStateOf(false) }
+    var themeUpdateStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(gitHubState.isConnected, gitHubState.selectedRepo?.fullName) {
+        val repo = gitHubState.selectedRepo
+        if (gitHubState.isConnected && repo != null) {
+            gitHubViewModel.checkRemoteThemePacks(
+                repo = repo,
+                branch = gitHubState.selectedBranch,
+            ) { packs, status ->
+                if (packs.isNotEmpty()) {
+                    remoteThemePacks = packs
+                    themeUpdateStatusMessage = status
+                }
+            }
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(buildState.statusSnackbar) {
@@ -326,6 +353,7 @@ private fun StudioShell(
                                 selected = selected,
                                 onClick = {
                                     if (tab == StudioTab.GITHUB) gitHubInitialSubTab = 0
+                                    if (tab == StudioTab.PROMPTS) promptsInitialSubTab = 0
                                     activeTab = tab
                                 },
                                 icon = {
@@ -365,6 +393,7 @@ private fun StudioShell(
                                 selected = selected,
                                 onClick = {
                                     if (tab == StudioTab.GITHUB) gitHubInitialSubTab = 0
+                                    if (tab == StudioTab.PROMPTS) promptsInitialSubTab = 0
                                     activeTab = tab
                                 },
                                 icon = {
@@ -395,20 +424,33 @@ private fun StudioShell(
                             state = buildState,
                             projects = projects,
                             sessions = sessions,
+                            isolationConfigs = isolationConfigs,
                             userPhotoUrl = user.photoUrl?.toString(),
                             userDisplayName = user.displayName ?: user.email,
                             viewModel = studioViewModel,
                             onOpenSettings = { showSettings = true },
+                            onOpenStudioHub = { subTab ->
+                                promptsInitialSubTab = subTab
+                                activeTab = StudioTab.PROMPTS
+                            },
                         )
                         StudioTab.PROJECTS -> ProjectsScreen(
                             projectsState = projectsState,
                             selectedProjectId = selectedProjectId,
                             projectFilesState = projectFilesState,
+                            isolationConfigs = isolationConfigs,
                             userPhotoUrl = user.photoUrl?.toString(),
                             userDisplayName = user.displayName ?: user.email,
                             onSelectProject = studioViewModel::selectProject,
-                            onCreateProject = { name, desc, stack ->
-                                studioViewModel.createProject(name, desc, stack)
+                            onCreateProject = { name, desc, stack, dbMode, dbNamespace, customHost ->
+                                studioViewModel.createProject(
+                                    name = name,
+                                    description = desc,
+                                    stack = stack,
+                                    dbMode = dbMode,
+                                    dbNamespace = dbNamespace,
+                                    customHostOrProjectId = customHost,
+                                )
                             },
                             onDeleteProject = studioViewModel::deleteProject,
                             onSaveFile = { projId, fileId, path, lang, content ->
@@ -440,6 +482,11 @@ private fun StudioShell(
                                 studioViewModel.loadFileIntoBuildPrompt(fileName, content)
                                 activeTab = StudioTab.BUILD
                             },
+                            onOpenInBuildCoach = { projId ->
+                                val proj = projects.firstOrNull { it.id == projId }
+                                studioViewModel.linkProjectToBuild(proj)
+                                activeTab = StudioTab.BUILD
+                            },
                             onOpenGitHubPush = { projectId ->
                                 studioViewModel.selectProject(projectId)
                                 gitHubInitialSubTab = 1
@@ -460,9 +507,43 @@ private fun StudioShell(
                                 studioViewModel.applyTemplateToBuild(template)
                                 activeTab = StudioTab.BUILD
                             },
+                            onOpenCustomPromptInBuild = { title, prompt, sys ->
+                                studioViewModel.loadCustomPrompt(title, prompt, sys)
+                                activeTab = StudioTab.BUILD
+                            },
                             onSaveTemplate = studioViewModel::saveTemplate,
                             onDeleteTemplate = studioViewModel::deleteTemplate,
                             onOpenSettings = { showSettings = true },
+                            onCopyFeedback = studioViewModel::showMessage,
+                            initialHubTab = promptsInitialSubTab,
+                            remoteThemePacks = remoteThemePacks,
+                            isCheckingThemeUpdates = isCheckingThemeUpdates,
+                            isGitHubConnected = gitHubState.isConnected,
+                            linkedRepoName = gitHubState.selectedRepo?.fullName,
+                            themeUpdateStatusMessage = themeUpdateStatusMessage,
+                            onCheckThemeUpdates = {
+                                isCheckingThemeUpdates = true
+                                themeUpdateStatusMessage = null
+                                gitHubViewModel.checkRemoteThemePacks(
+                                    repo = gitHubState.selectedRepo,
+                                    branch = gitHubState.selectedBranch,
+                                ) { packs, status ->
+                                    isCheckingThemeUpdates = false
+                                    if (packs.isNotEmpty()) remoteThemePacks = packs
+                                    themeUpdateStatusMessage = status
+                                }
+                            },
+                            onPublishThemeManifest = {
+                                isCheckingThemeUpdates = true
+                                gitHubViewModel.pushThemePacksManifest(
+                                    repo = gitHubState.selectedRepo,
+                                    branch = gitHubState.selectedBranch,
+                                ) { status ->
+                                    isCheckingThemeUpdates = false
+                                    themeUpdateStatusMessage = status
+                                    studioViewModel.showMessage(status)
+                                }
+                            },
                         )
                         StudioTab.GITHUB -> GitHubScreen(
                             state = gitHubState,
@@ -483,6 +564,10 @@ private fun StudioShell(
                             onPushWorkflow = { repo, branch ->
                                 updaterViewModel.pushAutoReleaseWorkflow(repo, branch)
                             },
+                            onOpenGitHubUpdates = {
+                                updatesInitialSubTab = 1
+                                activeTab = StudioTab.UPDATES
+                            },
                         )
                         StudioTab.UPDATES -> UpdaterScreen(
                             state = updaterState,
@@ -492,6 +577,11 @@ private fun StudioShell(
                             userDisplayName = user.displayName ?: user.email,
                             viewModel = updaterViewModel,
                             onOpenSettings = { showSettings = true },
+                            initialSubTab = updatesInitialSubTab,
+                            onOpenGitHubTokens = {
+                                gitHubInitialSubTab = 2
+                                activeTab = StudioTab.GITHUB
+                            },
                         )
                     }
                 }
@@ -500,23 +590,42 @@ private fun StudioShell(
     }
 
     if (showSettings) {
-        SettingsSheet(
+        ProfileScreen(
             user = user,
             themeMode = themeMode,
             defaultModelId = buildState.selectedModel.modelId,
-            isGitHubConnected = gitHubState.isConnected,
-            gitHubLogin = gitHubState.user?.login,
+            gitHubState = gitHubState,
+            gitHubToken = gitHubViewModel.getActiveTokenForProfile(),
+            updaterState = updaterState,
             onSelectTheme = { mode ->
                 scope.launch { prefsStore.setThemeMode(mode) }
             },
             onSelectDefaultModel = { spec ->
                 studioViewModel.selectModel(spec)
             },
+            onSaveGitHubToken = { newToken, onDone ->
+                gitHubViewModel.replaceToken(newToken, onSuccess = onDone)
+            },
+            onDisconnectGitHub = {
+                gitHubViewModel.disconnect()
+            },
+            onOpenGitHubTab = { subTab ->
+                showSettings = false
+                gitHubInitialSubTab = subTab
+                activeTab = StudioTab.GITHUB
+            },
+            onOpenUpdatesTab = {
+                showSettings = false
+                activeTab = StudioTab.UPDATES
+            },
+            onCopyFeedback = { msg ->
+                studioViewModel.showMessage(msg)
+            },
             onSignOut = {
                 showSettings = false
                 onSignOut()
             },
-            onDismiss = { showSettings = false },
+            onBack = { showSettings = false },
         )
     }
 }

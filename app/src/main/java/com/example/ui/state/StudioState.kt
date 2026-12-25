@@ -48,6 +48,12 @@ data class ChatBubbleItem(
     val imageThumbnails: List<Bitmap> = emptyList(),
 )
 
+data class CoachSuggestion(
+    val title: String,
+    val reason: String,
+    val prompt: String,
+)
+
 data class BuildUiState(
     val activeSessionId: String? = null,
     val activeProjectId: String? = null,
@@ -68,6 +74,10 @@ data class BuildUiState(
     val attachedImages: List<AttachedImage> = emptyList(),
     val attachedFiles: List<AttachedFile> = emptyList(),
     val isGenerating: Boolean = false,
+    val isEnhancingPrompt: Boolean = false,
+    val coachSuggestions: List<CoachSuggestion> = emptyList(),
+    val isLoadingCoach: Boolean = false,
+    val coachError: String? = null,
     val fallbackBanner: String? = null,
     val statusSnackbar: String? = null,
 )

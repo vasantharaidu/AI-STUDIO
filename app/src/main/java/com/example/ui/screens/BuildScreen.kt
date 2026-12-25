@@ -40,10 +40,16 @@ import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,13 +81,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
+import com.example.core.ProjectIsolationConfig
+import com.example.core.ensureAppCheckDebugTokenGenerated
+import com.example.core.getFirebaseProjectId
+import com.example.core.getStoredAppCheckDebugToken
 import com.example.data.model.ExtractedCodeBlock
 import com.example.data.model.GeminiModelSpec
 import com.example.data.model.OutputMode
 import com.example.data.model.ProjectStack
 import com.example.data.model.PromptSession
 import com.example.data.model.StudioProject
+import com.example.ui.theme.EmeraldSync
 import com.example.data.repository.StarterCatalog
 import com.example.ui.components.AvatarActionButton
 import com.example.ui.components.RichMarkdownMessage
@@ -97,10 +109,12 @@ fun BuildScreen(
     state: BuildUiState,
     projects: List<StudioProject>,
     sessions: List<PromptSession>,
+    isolationConfigs: Map<String, ProjectIsolationConfig> = emptyMap(),
     userPhotoUrl: String?,
     userDisplayName: String?,
     viewModel: StudioViewModel,
     onOpenSettings: () -> Unit,
+    onOpenStudioHub: (subTab: Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -221,6 +235,22 @@ fun BuildScreen(
                             }
                         }
                     }
+                    val linkedApp = projects.firstOrNull { it.id == state.activeProjectId }
+                    if (linkedApp != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = EmeraldSync.copy(alpha = 0.14f),
+                        ) {
+                            Text(
+                                text = "Linked: ${linkedApp.name}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSync,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = state.sessionTitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -324,7 +354,170 @@ fun BuildScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(16.dp))
+                    // Integrated Builder Hub Shortcuts
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { onOpenStudioHub(1) },
+                            leadingIcon = { Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Free Databases") },
+                            modifier = Modifier.testTag("build_open_databases_chip"),
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { onOpenStudioHub(2) },
+                            leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Theme Packs") },
+                            modifier = Modifier.testTag("build_open_themes_chip"),
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { viewModel.enhancePromptDraft() },
+                            leadingIcon = {
+                                if (state.isEnhancingPrompt) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                } else {
+                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            },
+                            label = { Text(if (state.isEnhancingPrompt) "Thinking…" else "Auto-Suggest App") },
+                            modifier = Modifier.testTag("build_auto_suggest_chip"),
+                        )
+                    }
+                    if (projects.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        val linkedProject = projects.firstOrNull { it.id == state.activeProjectId }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                if (linkedProject != null) EmeraldSync.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("linked_app_coach_card"),
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = if (linkedProject != null) EmeraldSync else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (linkedProject != null) "AI Coach for ${linkedProject.name}" else "Link an App for Tailored Suggestions",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val isoBadge = linkedProject?.let { isolationConfigs[it.id]?.summaryBadge() }
+                                        Text(
+                                            text = if (linkedProject != null) {
+                                                "${isoBadge ?: "ISOLATED DB"} · Learns from your build history"
+                                            } else {
+                                                "Tap a project below to get personalized next steps"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (linkedProject != null) {
+                                        IconButton(
+                                            onClick = { viewModel.refreshCoachSuggestions(linkedProject) },
+                                            enabled = !state.isLoadingCoach,
+                                            modifier = Modifier.testTag("refresh_coach_suggestions_button"),
+                                        ) {
+                                            if (state.isLoadingCoach) {
+                                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                            } else {
+                                                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh Coach Suggestions", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    projects.take(6).forEach { proj ->
+                                        FilterChip(
+                                            selected = state.activeProjectId == proj.id,
+                                            onClick = { viewModel.linkProjectToBuild(proj) },
+                                            label = { Text(proj.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        )
+                                    }
+                                }
+
+                                if (linkedProject != null) {
+                                    when {
+                                        state.isLoadingCoach -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.padding(vertical = 4.dp),
+                                            ) {
+                                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                                Text(
+                                                    text = "Analyzing ${linkedProject.name} & your recent goals…",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                        state.coachError != null -> {
+                                            Text(
+                                                text = state.coachError,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                        state.coachSuggestions.isNotEmpty() -> {
+                                            state.coachSuggestions.forEach { sug ->
+                                                Surface(
+                                                    onClick = { viewModel.applyCoachSuggestion(sug) },
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Column(modifier = Modifier.padding(10.dp)) {
+                                                        Text(
+                                                            text = sug.title,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                        )
+                                                        if (sug.reason.isNotBlank()) {
+                                                            Text(
+                                                                text = sug.reason,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -378,6 +571,7 @@ fun BuildScreen(
                             onSaveCode = { block -> pendingCodeBlock = block },
                             onSaveAllCode = { blocks -> pendingSaveAllBlocks = blocks },
                             onRetry = { viewModel.retryLastPrompt() },
+                            onOpenSettings = onOpenSettings,
                         )
                     }
                 }
@@ -464,6 +658,91 @@ fun BuildScreen(
                     }
                 }
 
+                // Smart Suggestions & Auto-Prompt Strip
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                ) {
+                    item {
+                        FilterChip(
+                            selected = state.isEnhancingPrompt,
+                            onClick = { viewModel.enhancePromptDraft() },
+                            enabled = !state.isGenerating && !state.isEnhancingPrompt,
+                            leadingIcon = {
+                                if (state.isEnhancingPrompt) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                } else {
+                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = when {
+                                        state.isEnhancingPrompt -> "Enhancing…"
+                                        state.promptDraft.isBlank() -> "Auto-Prompt"
+                                        else -> "Enhance"
+                                    },
+                                )
+                            },
+                            modifier = Modifier.testTag("smart_auto_prompt_chip"),
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { onOpenStudioHub(1) },
+                            leadingIcon = { Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Free DBs") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { onOpenStudioHub(2) },
+                            leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Themes") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.loadCustomPrompt(
+                                    title = "App Design Blueprint",
+                                    promptText = "Design a polished Material 3 Jetpack Compose UI layout for my app: screen hierarchy, navigation structure, color tokens, typography pairing, empty/loading/error states, and reusable card components.",
+                                )
+                            },
+                            label = { Text("App Design") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.loadCustomPrompt(
+                                    title = "Full Architecture",
+                                    promptText = "Create a complete Kotlin MVVM architecture blueprint for my app: @Keep data models, free-tier database schema & security rules, Repository, ViewModel with StateFlow, and Navigation routes.",
+                                )
+                            },
+                            label = { Text("Architecture") },
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.loadCustomPrompt(
+                                    title = "Suggest App Idea",
+                                    promptText = "Suggest 3 unique, practical mobile app ideas that can launch on free-tier cloud services (Firestore Spark, Supabase Free, or Room). For each, include core screens, monetization path, and standout UX twist.",
+                                )
+                            },
+                            label = { Text("Suggest Idea") },
+                        )
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.Bottom,
                     modifier = Modifier.fillMaxWidth(),
@@ -520,7 +799,27 @@ fun BuildScreen(
                             .testTag("prompt_input_field"),
                     )
 
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
+
+                    if (state.promptDraft.isNotBlank() && !state.isGenerating) {
+                        IconButton(
+                            onClick = { viewModel.enhancePromptDraft() },
+                            enabled = !state.isEnhancingPrompt,
+                            modifier = Modifier.testTag("enhance_draft_icon_button"),
+                        ) {
+                            if (state.isEnhancingPrompt) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = "Auto-enhance prompt with AI",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.width(2.dp))
 
                     if (state.isGenerating) {
                         IconButton(
@@ -629,6 +928,7 @@ private fun ChatBubbleCard(
     onSaveCode: (ExtractedCodeBlock) -> Unit,
     onSaveAllCode: (List<ExtractedCodeBlock>) -> Unit,
     onRetry: () -> Unit,
+    onOpenSettings: () -> Unit = {},
 ) {
     val isUser = bubble.role == "user"
     Column(
@@ -722,16 +1022,118 @@ private fun ChatBubbleCard(
                         )
                     }
                     bubble.isError -> {
+                        val isAppCheckError = remember(bubble.text) {
+                            val lower = bubble.text.lowercase()
+                            "app check" in lower || "attestation" in lower
+                        }
                         Text(
                             text = bubble.text,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
+                        if (isAppCheckError && BuildConfig.DEBUG) {
+                            val ctx = LocalContext.current
+                            val clip = LocalClipboardManager.current
+                            val uriHandler = LocalUriHandler.current
+                            val projectId = remember(ctx) { getFirebaseProjectId(ctx) }
+                            var debugToken by remember(ctx) { mutableStateOf(getStoredAppCheckDebugToken(ctx)) }
+                            var tokenCopied by remember { mutableStateOf(false) }
+
+                            LaunchedEffect(ctx) {
+                                if (debugToken.isNullOrBlank()) {
+                                    ensureAppCheckDebugTokenGenerated(ctx) { generated ->
+                                        if (!generated.isNullOrBlank()) debugToken = generated
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(10.dp),
+                                ) {
+                                    Text(
+                                        text = "THIS DEVICE'S DEBUG TOKEN",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = debugToken ?: "Generating token…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (BuildConfig.CI_APPCHECK_DEBUG_TOKEN.isBlank()) {
+                                        Text(
+                                            text = "No CI debug token bundled in this APK — register the UUID above once (or save it as GitHub secret FIREBASE_APPCHECK_DEBUG_TOKEN).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                debugToken?.let { tok ->
+                                                    clip.setText(AnnotatedString(tok))
+                                                    tokenCopied = true
+                                                }
+                                            },
+                                            enabled = !debugToken.isNullOrBlank(),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("error_copy_appcheck_token_button"),
+                                        ) {
+                                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (tokenCopied) "Copied!" else "Copy Token", maxLines = 1)
+                                        }
+                                        if (!projectId.isNullOrBlank()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    uriHandler.openUri("https://console.firebase.google.com/project/$projectId/appcheck/apps")
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("error_open_firebase_appcheck_button"),
+                                            ) {
+                                                Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Console", maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(6.dp))
-                        TextButton(onClick = onRetry) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.build_retry))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(onClick = onRetry) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.build_retry))
+                            }
+                            if (isAppCheckError) {
+                                TextButton(onClick = onOpenSettings) {
+                                    Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Settings")
+                                }
+                            }
                         }
                     }
                     else -> {

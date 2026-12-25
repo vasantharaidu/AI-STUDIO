@@ -6,7 +6,10 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AppDatabaseMode
 import com.example.core.PreferencesStore
+import com.example.core.ProjectIsolationConfig
+import com.example.core.ProjectIsolationStore
 import com.example.data.model.ExtractedCodeBlock
 import com.example.data.model.GeminiModelSpec
 import com.example.data.model.JsonSchemaField
@@ -30,6 +33,7 @@ import com.example.ui.state.AttachedFile
 import com.example.ui.state.AttachedImage
 import com.example.ui.state.BuildUiState
 import com.example.ui.state.ChatBubbleItem
+import com.example.ui.state.CoachSuggestion
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +59,8 @@ class StudioViewModel(
     private val repository: StudioRepository,
     private val geminiRepository: GeminiRepository,
     private val preferencesStore: PreferencesStore,
+    private val userId: String = "",
+    private val isolationStore: ProjectIsolationStore? = null,
 ) : ViewModel() {
 
     private val _buildState = MutableStateFlow(BuildUiState())
@@ -62,6 +68,9 @@ class StudioViewModel(
 
     private val _selectedProjectId = MutableStateFlow<String?>(null)
     val selectedProjectId: StateFlow<String?> = _selectedProjectId.asStateFlow()
+
+    private val _isolationConfigs = MutableStateFlow<Map<String, ProjectIsolationConfig>>(emptyMap())
+    val isolationConfigs: StateFlow<Map<String, ProjectIsolationConfig>> = _isolationConfigs.asStateFlow()
 
     private val _projectFilesState = MutableStateFlow<UiDataState<List<ProjectFile>>>(UiDataState.Success(emptyList()))
     val projectFilesState: StateFlow<UiDataState<List<ProjectFile>>> = _projectFilesState.asStateFlow()
@@ -115,6 +124,9 @@ class StudioViewModel(
         )
 
     init {
+        if (isolationStore != null && userId.isNotBlank()) {
+            _isolationConfigs.value = isolationStore.loadAllConfigs(userId)
+        }
         viewModelScope.launch {
             val savedModelId = preferencesStore.defaultModelId.first()
             val spec = GeminiModelSpec.byId(savedModelId)
@@ -382,10 +394,27 @@ class StudioViewModel(
             )
         }
 
+        // Learn user's goals locally so the Linked-App AI Coach adapts automatically
+        if (isolationStore != null && userId.isNotBlank() && basePrompt.length >= 8) {
+            isolationStore.recordActivity(userId, basePrompt)
+        }
+
+        // Inject strict DB isolation context when linked to a specific app
+        val linkedProject = (projectsState.value as? UiDataState.Success)?.data
+            ?.firstOrNull { it.id == state.activeProjectId }
+        val effectiveSystemInstruction = buildString {
+            if (state.systemInstruction.isNotBlank()) append(state.systemInstruction.trim())
+            if (linkedProject != null) {
+                val isoCfg = _isolationConfigs.value[linkedProject.id]
+                if (isNotEmpty()) append("\n\n")
+                append(ProjectIsolationStore.isolationSystemPromptSnippet(linkedProject.name, isoCfg))
+            }
+        }
+
         val params = GenerationParams(
             modelSpec = state.selectedModel,
             thinkingOption = state.thinkingOption,
-            systemInstruction = state.systemInstruction,
+            systemInstruction = effectiveSystemInstruction,
             temperature = state.temperature,
             topP = state.topP,
             maxOutputTokens = state.maxOutputTokens,
@@ -477,7 +506,7 @@ class StudioViewModel(
                 val rawMsg = e.localizedMessage ?: e.message ?: "Generation failed. Check connection and try again."
                 val lower = rawMsg.lowercase()
                 val displayMsg = if ("app check" in lower || "app id" in lower || "attestation" in lower || "403" in lower) {
-                    "$rawMsg\n\nFix: Open your avatar → Settings → App Diagnostics to copy this device's App Check Debug Token and register it in Firebase Console → App Check → Apps → Manage debug tokens (or paste a registered token there and restart the app). For GitHub builds, save the same token as FIREBASE_APPCHECK_DEBUG_TOKEN in GitHub → Secrets and re-push the Auto-Build Workflow."
+                    "$rawMsg\n\nThis phone's debug token isn't registered with Firebase App Check yet. Copy the token below, register it in Firebase Console → App Check → Apps → Manage debug tokens, then tap Retry."
                 } else {
                     rawMsg
                 }
@@ -531,6 +560,111 @@ class StudioViewModel(
                 outputMode = template.outputModeEnum(),
                 promptDraft = template.promptText,
                 statusSnackbar = "Loaded \"${template.title}\"",
+            )
+        }
+    }
+
+    fun loadCustomPrompt(title: String, promptText: String, systemInstruction: String = "") {
+        _buildState.update { cur ->
+            cur.copy(
+                systemInstruction = if (systemInstruction.isNotBlank()) systemInstruction else cur.systemInstruction,
+                promptDraft = promptText,
+                statusSnackbar = "Loaded \"$title\"",
+            )
+        }
+    }
+
+    fun enhancePromptDraft() {
+        val current = _buildState.value
+        if (current.isEnhancingPrompt || current.isGenerating) return
+        val draft = current.promptDraft
+        viewModelScope.launch {
+            _buildState.update { it.copy(isEnhancingPrompt = true) }
+            geminiRepository.enhancePrompt(draft)
+                .onSuccess { improved ->
+                    _buildState.update {
+                        it.copy(
+                            isEnhancingPrompt = false,
+                            promptDraft = improved,
+                            statusSnackbar = if (draft.isBlank()) "Generated a ready-to-build app prompt!" else "Prompt enhanced with design & database details!",
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Could not enhance prompt."
+                    _buildState.update {
+                        it.copy(
+                            isEnhancingPrompt = false,
+                            statusSnackbar = "Auto-Prompt error: $msg",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun linkProjectToBuild(project: StudioProject?) {
+        _buildState.update {
+            it.copy(
+                activeProjectId = project?.id,
+                coachSuggestions = if (project?.id == it.activeProjectId) it.coachSuggestions else emptyList(),
+                coachError = null,
+            )
+        }
+        if (project != null) {
+            _selectedProjectId.value = project.id
+            if (isolationStore != null && userId.isNotBlank()) {
+                isolationStore.recordActivity(userId, "Working on ${project.name} (${project.stackEnum().shortLabel})")
+            }
+            refreshCoachSuggestions(project)
+        }
+    }
+
+    fun refreshCoachSuggestions(project: StudioProject) {
+        if (_buildState.value.isLoadingCoach) return
+        val isoCfg = _isolationConfigs.value[project.id]
+        val dbSummary = isoCfg?.shortDescription()
+            ?: "Separate standalone database (never share a pooled DB across apps)"
+        val signals = if (isolationStore != null && userId.isNotBlank()) {
+            isolationStore.getRecentSignals(userId)
+        } else {
+            emptyList()
+        }
+        viewModelScope.launch {
+            _buildState.update { it.copy(isLoadingCoach = true, coachError = null) }
+            geminiRepository.suggestForLinkedApp(
+                projectName = project.name,
+                stackLabel = project.stackEnum().label,
+                description = project.description,
+                dbSummary = dbSummary,
+                repoName = project.githubRepoFullName,
+                recentSignals = signals,
+            ).onSuccess { list ->
+                _buildState.update {
+                    it.copy(
+                        isLoadingCoach = false,
+                        coachSuggestions = list,
+                        coachError = null,
+                    )
+                }
+            }.onFailure { err ->
+                _buildState.update {
+                    it.copy(
+                        isLoadingCoach = false,
+                        coachError = err.localizedMessage ?: "Couldn't load AI Coach suggestions.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyCoachSuggestion(suggestion: CoachSuggestion) {
+        if (isolationStore != null && userId.isNotBlank()) {
+            isolationStore.recordActivity(userId, suggestion.title)
+        }
+        _buildState.update {
+            it.copy(
+                promptDraft = suggestion.prompt,
+                statusSnackbar = "Coach loaded \"${suggestion.title}\"",
             )
         }
     }
@@ -662,7 +796,15 @@ class StudioViewModel(
         }
     }
 
-    fun createProject(name: String, description: String, stack: ProjectStack, onCreated: (String) -> Unit = {}) {
+    fun createProject(
+        name: String,
+        description: String,
+        stack: ProjectStack,
+        dbMode: AppDatabaseMode = AppDatabaseMode.ROOM_LOCAL,
+        dbNamespace: String = ProjectIsolationStore.generateDbNamespace(name),
+        customHostOrProjectId: String = "",
+        onCreated: (String) -> Unit = {},
+    ) {
         viewModelScope.launch {
             repository.createProject(
                 name = name,
@@ -670,7 +812,29 @@ class StudioViewModel(
                 stack = stack,
                 defaultModelId = _buildState.value.selectedModel.modelId,
             ).onSuccess { id ->
-                showMessage("Created project \"$name\"")
+                val cfg = ProjectIsolationConfig(
+                    projectId = id,
+                    dbMode = dbMode,
+                    dbNamespace = dbNamespace.ifBlank { ProjectIsolationStore.generateDbNamespace(name) },
+                    customHostOrProjectId = customHostOrProjectId.trim(),
+                )
+                if (isolationStore != null && userId.isNotBlank()) {
+                    isolationStore.saveConfig(userId, cfg)
+                    isolationStore.recordActivity(userId, "Created separate app $name (${dbMode.shortLabel})")
+                    _isolationConfigs.value = isolationStore.loadAllConfigs(userId)
+                } else {
+                    _isolationConfigs.update { it + (id to cfg) }
+                }
+                // Auto-create isolated DB blueprint file inside the new project so it never defaults to a pooled DB
+                val manifest = ProjectIsolationStore.buildIsolationManifest(name, stack.label, cfg)
+                repository.saveProjectFile(
+                    projectId = id,
+                    existingFileId = null,
+                    path = "DATABASE_ISOLATION.md",
+                    language = "markdown",
+                    content = manifest,
+                )
+                showMessage("Created separate app \"$name\" (${dbMode.shortLabel})")
                 onCreated(id)
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "Failed to create project")
@@ -683,6 +847,15 @@ class StudioViewModel(
             repository.deleteProject(projectId)
                 .onSuccess {
                     if (_selectedProjectId.value == projectId) selectProject(null)
+                    if (_buildState.value.activeProjectId == projectId) {
+                        _buildState.update { it.copy(activeProjectId = null, coachSuggestions = emptyList()) }
+                    }
+                    if (isolationStore != null && userId.isNotBlank()) {
+                        isolationStore.removeConfig(userId, projectId)
+                        _isolationConfigs.value = isolationStore.loadAllConfigs(userId)
+                    } else {
+                        _isolationConfigs.update { it - projectId }
+                    }
                     showMessage("Project deleted")
                 }
                 .onFailure { err ->

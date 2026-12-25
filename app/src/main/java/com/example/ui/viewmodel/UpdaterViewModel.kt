@@ -202,12 +202,40 @@ class UpdaterViewModel(
                             UpdaterStatus.UpToDate(latestTag = latest.tagName)
                         }
                     }
+
+                    // Detect whether the repo actually has new commits since the last CI build
+                    val lastBuiltSha = runs.firstOrNull()?.headSha?.takeIf { it.isNotBlank() }
+                    val branchHint = runs.firstOrNull()?.headBranch?.takeIf { it.isNotBlank() } ?: "main"
+                    val parts = repo.split("/")
+                    var latestSha: String? = null
+                    var latestMsg: String? = null
+                    if (!token.isNullOrBlank() && parts.size == 2) {
+                        gitHubRepository.fetchLatestBranchCommit(
+                            token = token,
+                            owner = parts[0],
+                            repo = parts[1],
+                            branch = branchHint,
+                        ).onSuccess { (sha, msg) ->
+                            latestSha = sha
+                            latestMsg = msg
+                        }
+                    }
+                    val hasNewChanges = when {
+                        latestSha.isNullOrBlank() -> false
+                        lastBuiltSha.isNullOrBlank() -> true
+                        else -> !latestSha.equals(lastBuiltSha, ignoreCase = true)
+                    }
+
                     _uiState.update {
                         it.copy(
                             status = status,
                             releases = releases,
                             workflowRuns = runs,
                             lastCheckedMs = checkedMs,
+                            latestRepoCommitSha = latestSha,
+                            latestRepoCommitMessage = latestMsg,
+                            lastBuiltCommitSha = lastBuiltSha,
+                            hasNewRepoChanges = hasNewChanges,
                         )
                     }
                 }
@@ -228,9 +256,7 @@ class UpdaterViewModel(
             }
             return
         }
-        // Automatically open the dedicated AI Update Window with a unique experience for this release
-        openAiUpdateWindow(targetRelease = release, forceRegenerate = true)
-
+        // Keep download smooth directly inside the futuristic Sci-Fi Install Page without hijacking with a modal
         downloadJob?.cancel()
         val token = tokenStore.getGitHubToken(userId)
         downloadJob = viewModelScope.launch {
@@ -342,13 +368,14 @@ class UpdaterViewModel(
     }
 
     /**
-     * Pushes a fresh auto-update build directly to GitHub Actions with optional AI-generated release notes,
-     * and opens the separate animated AI update window.
+     * Pushes an auto-update build strictly when new changes exist in the GitHub repo (unless force = true).
+     * Never auto-opens the AI Window or triggers from app launch / install screen.
      */
     fun pushAutoUpdate(
         repo: GitHubRepo,
         branch: String,
         aiExperience: AiUpdateExperience? = null,
+        force: Boolean = false,
     ) {
         val token = tokenStore.getGitHubToken(userId) ?: run {
             _uiState.update { it.copy(actionBanner = "Connect your GitHub account first in the GitHub tab.") }
@@ -378,12 +405,33 @@ class UpdaterViewModel(
                 it.copy(
                     isAutoUpdateDispatching = true,
                     repoFullName = repo.fullName,
-                    showAiUpdateWindow = true,
                     actionBanner = null,
                 )
             }
-            if (aiExperience == null) {
-                generateUniqueAiExperience()
+
+            // First verify whether there are real new commits on the target branch
+            val latestCommit = gitHubRepository.fetchLatestBranchCommit(
+                token = token,
+                owner = repo.owner.login,
+                repo = repo.name,
+                branch = targetBranch,
+            ).getOrNull()
+            val lastBuiltSha = _uiState.value.workflowRuns.firstOrNull()?.headSha?.takeIf { it.isNotBlank() }
+
+            if (!force && latestCommit != null && !lastBuiltSha.isNullOrBlank() &&
+                latestCommit.first.equals(lastBuiltSha, ignoreCase = true)
+            ) {
+                _uiState.update {
+                    it.copy(
+                        isAutoUpdateDispatching = false,
+                        latestRepoCommitSha = latestCommit.first,
+                        latestRepoCommitMessage = latestCommit.second,
+                        lastBuiltCommitSha = lastBuiltSha,
+                        hasNewRepoChanges = false,
+                        actionBanner = "No new changes in ${repo.name} since build ${lastBuiltSha.take(7)}. Push code changes first, or tap Force Rebuild.",
+                    )
+                }
+                return@launch
             }
 
             // First trigger workflow_dispatch directly; if workflow doesn't exist yet (404), push workflow YAML first!
@@ -399,7 +447,9 @@ class UpdaterViewModel(
                 _uiState.update {
                     it.copy(
                         isAutoUpdateDispatching = false,
-                        actionBanner = "Auto-update build triggered on ${repo.fullName} ($targetBranch)! Watch CI progress below.",
+                        lastBuiltCommitSha = latestCommit?.first ?: it.lastBuiltCommitSha,
+                        hasNewRepoChanges = false,
+                        actionBanner = "Auto-update triggered for new repo changes on ${repo.fullName} ($targetBranch)!",
                     )
                 }
                 preferencesStore.setUpdateRepoFullName(repo.fullName)
@@ -422,6 +472,7 @@ class UpdaterViewModel(
                     _uiState.update {
                         it.copy(
                             isAutoUpdateDispatching = false,
+                            hasNewRepoChanges = false,
                             actionBanner = "Auto-update workflow pushed & build started (${res.commitSha.take(7)})!",
                         )
                     }
