@@ -46,7 +46,7 @@ jobs:
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64."
           else
-            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set; generating a temporary debug.keystore. For consistent APK upgrades and Firebase Google Sign-In SHA-1 matching, add your debug.keystore as the DEBUG_KEYSTORE_BASE64 repository secret."
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set; generating a temporary debug.keystore."
             keytool -genkeypair -noprompt \
               -keystore debug.keystore \
               -storepass android \
@@ -70,11 +70,11 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
           else
-            echo "::error::app/google-services.json is missing. Add the contents of app/google-services.json as a GitHub Actions secret named GOOGLE_SERVICES_JSON (Settings > Secrets and variables > Actions) so R.string.default_web_client_id and Firebase services compile properly."
+            echo "::error::app/google-services.json is missing. Add it as a GitHub Actions secret named GOOGLE_SERVICES_JSON."
             exit 1
           fi
           if ! grep -q '"project_info"' app/google-services.json; then
-            echo "::error::app/google-services.json does not look like a valid Firebase configuration JSON."
+            echo "::error::app/google-services.json is not valid Firebase config JSON."
             exit 1
           fi
 
@@ -90,7 +90,7 @@ jobs:
           if [ -n "$FIREBASE_APPCHECK_DEBUG_TOKEN" ]; then
             echo "Injecting App Check debug token from FIREBASE_APPCHECK_DEBUG_TOKEN secret."
           else
-            echo "::warning::FIREBASE_APPCHECK_DEBUG_TOKEN secret is not set. Gemini AI requests on standalone debug APKs will fail with 'Firebase App Check token is invalid' unless you register a debug token in Firebase Console and save it as this secret (or paste it in Settings > App Diagnostics)."
+            echo "::warning::FIREBASE_APPCHECK_DEBUG_TOKEN secret is not set. Gemini AI requests on standalone debug APKs will fail with 'Firebase App Check token is invalid' unless you register a debug token in Firebase Console and save it as this secret."
           fi
           if [ -f "./gradlew" ]; then
             ./gradlew :app:assembleDebug --no-daemon
