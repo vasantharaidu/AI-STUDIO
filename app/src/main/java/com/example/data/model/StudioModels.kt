@@ -113,6 +113,7 @@ data class GeminiModelSpec(
     val latencyTier: String,
     val category: ModelCategory = ModelCategory.GENERAL,
     val isSyncedFromWeb: Boolean = false,
+    val requiresBlaze: Boolean = false,
 ) {
     val isImageModel: Boolean get() = category == ModelCategory.IMAGE_GEN
 
@@ -181,6 +182,7 @@ data class GeminiModelSpec(
             maxContextHint = "Image Gen",
             latencyTier = "Fast Img",
             category = ModelCategory.IMAGE_GEN,
+            requiresBlaze = true,
         )
 
         val PRO_IMAGE = GeminiModelSpec(
@@ -198,6 +200,7 @@ data class GeminiModelSpec(
             maxContextHint = "Pro Image",
             latencyTier = "Studio Img",
             category = ModelCategory.IMAGE_GEN,
+            requiresBlaze = true,
         )
 
         val FLASH_LITE_IMAGE = GeminiModelSpec(
@@ -215,6 +218,7 @@ data class GeminiModelSpec(
             maxContextHint = "Lite Image",
             latencyTier = "Quick Img",
             category = ModelCategory.IMAGE_GEN,
+            requiresBlaze = true,
         )
 
         val GENERAL_MODELS = listOf(HYDROGEN, FLASH_LITE, FLASH_38)

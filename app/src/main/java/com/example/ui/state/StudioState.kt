@@ -91,6 +91,7 @@ data class BuildUiState(
     val enableCodeExecution: Boolean = false,
     val imageAspectRatio: ImageAspectOption = ImageAspectOption.SQUARE,
     val imageSize: ImageSizeOption = ImageSizeOption.SIZE_1K,
+    val hasBlazePlan: Boolean = false,
     val lastTotalTokens: Int? = null,
     val schemaFields: List<JsonSchemaField> = listOf(
         JsonSchemaField(id = "f1", name = "summary", type = SchemaFieldType.STRING, description = "Concise summary"),

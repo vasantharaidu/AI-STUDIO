@@ -134,9 +134,12 @@ class StudioViewModel(
         }
         viewModelScope.launch {
             val savedModelId = preferencesStore.defaultModelId.first()
-            val spec = GeminiModelSpec.byId(savedModelId)
+            val blazeEnabled = preferencesStore.hasBlazePlan.first()
+            val rawSpec = GeminiModelSpec.byId(savedModelId)
+            val spec = if (rawSpec.requiresBlaze && !blazeEnabled) GeminiModelSpec.DEFAULT else rawSpec
             _buildState.update {
                 it.copy(
+                    hasBlazePlan = blazeEnabled,
                     selectedModel = spec,
                     thinkingOption = spec.defaultThinkingLevel,
                 )
@@ -293,9 +296,28 @@ class StudioViewModel(
         }
     }
 
+    fun setHasBlazePlan(enabled: Boolean) {
+        _buildState.update { cur ->
+            val fallbackNeeded = !enabled && cur.selectedModel.requiresBlaze
+            val nextModel = if (fallbackNeeded) GeminiModelSpec.DEFAULT else cur.selectedModel
+            cur.copy(
+                hasBlazePlan = enabled,
+                selectedModel = nextModel,
+                thinkingOption = if (fallbackNeeded) nextModel.defaultThinkingLevel else cur.thinkingOption,
+                statusSnackbar = if (enabled) {
+                    "Blaze mode enabled — Image Studio (Nano Banana) unlocked."
+                } else {
+                    "Free (Spark) mode active — showing only free models & features."
+                },
+            )
+        }
+        viewModelScope.launch { preferencesStore.setHasBlazePlan(enabled) }
+    }
+
     fun allAvailableModels(): List<GeminiModelSpec> =
         (GeminiModelSpec.AVAILABLE_MODELS + _buildState.value.catalogSync.syncedModels)
             .distinctBy { it.modelId }
+            .filter { _buildState.value.hasBlazePlan || !it.requiresBlaze }
 
     fun addSchemaField(name: String, type: SchemaFieldType, description: String, required: Boolean) {
         val cleanName = name.trim().replace(Regex("[^a-zA-Z0-9_]"), "")

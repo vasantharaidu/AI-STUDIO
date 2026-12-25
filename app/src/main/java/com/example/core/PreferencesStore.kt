@@ -19,6 +19,7 @@ class PreferencesStore(private val context: Context) {
     private val autoCheckUpdatesKey = booleanPreferencesKey("auto_check_updates")
     private val autoPushOnSaveKey = booleanPreferencesKey("auto_push_on_save")
     private val lastCheckedMsKey = stringPreferencesKey("update_last_checked_ms")
+    private val hasBlazePlanKey = booleanPreferencesKey("has_blaze_plan")
 
     val themeMode: Flow<ThemeMode> = context.studioDataStore.data.map { prefs ->
         val raw = prefs[themeKey]
@@ -50,6 +51,10 @@ class PreferencesStore(private val context: Context) {
         prefs[lastCheckedMsKey]?.toLongOrNull() ?: 0L
     }
 
+    val hasBlazePlan: Flow<Boolean> = context.studioDataStore.data.map { prefs ->
+        prefs[hasBlazePlanKey] ?: false
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.studioDataStore.edit { prefs -> prefs[themeKey] = mode.name }
     }
@@ -72,5 +77,9 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun setLastCheckedMs(epochMs: Long) {
         context.studioDataStore.edit { prefs -> prefs[lastCheckedMsKey] = epochMs.toString() }
+    }
+
+    suspend fun setHasBlazePlan(enabled: Boolean) {
+        context.studioDataStore.edit { prefs -> prefs[hasBlazePlanKey] = enabled }
     }
 }

@@ -1027,6 +1027,8 @@ fun BuildScreen(
             selectedModel = state.selectedModel,
             thinkingOption = state.thinkingOption,
             catalogSync = state.catalogSync,
+            hasBlazePlan = state.hasBlazePlan,
+            onToggleBlazePlan = viewModel::setHasBlazePlan,
             onSelectModel = viewModel::selectModel,
             onSelectThinking = viewModel::selectThinkingOption,
             onRunSelfCheck = { viewModel.runWebAiStudioSelfCheck(context) },

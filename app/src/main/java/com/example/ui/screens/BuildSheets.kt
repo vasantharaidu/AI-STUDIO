@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -81,6 +82,8 @@ fun ModelSelectorSheet(
     selectedModel: GeminiModelSpec,
     thinkingOption: ThinkingOption,
     catalogSync: WebCatalogSyncState,
+    hasBlazePlan: Boolean,
+    onToggleBlazePlan: (Boolean) -> Unit,
     onSelectModel: (GeminiModelSpec) -> Unit,
     onSelectThinking: (ThinkingOption) -> Unit,
     onRunSelfCheck: () -> Unit,
@@ -109,10 +112,59 @@ fun ModelSelectorSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "All latest text, reasoning, and Nano Banana image models — plus live self-checks for new web AI Studio releases.",
+                text = if (hasBlazePlan) {
+                    "Blaze Plan mode — showing all free models plus Nano Banana image studio."
+                } else {
+                    "Free (Spark) mode — showing only 100% free models and tools. Turn on Blaze below if your project uses pay-as-you-go."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            // Free (Spark) vs Blaze Plan Gate
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (hasBlazePlan) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (hasBlazePlan) MaterialTheme.colorScheme.primary else EmeraldSync.copy(alpha = 0.55f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("firebase_plan_card"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (hasBlazePlan) "Blaze Plan Enabled" else "Free (Spark) Plan",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (hasBlazePlan) MaterialTheme.colorScheme.primary else EmeraldSync,
+                        )
+                        Text(
+                            text = if (hasBlazePlan) {
+                                "Paid Nano Banana image models unlocked"
+                            } else {
+                                "All free text, Search, URL, Code & JSON active"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = hasBlazePlan,
+                        onCheckedChange = onToggleBlazePlan,
+                        modifier = Modifier.testTag("blaze_plan_switch"),
+                    )
+                }
+            }
 
             // Self-Check & Approval Card for Web AI Studio Updates
             Surface(
@@ -219,29 +271,34 @@ fun ModelSelectorSheet(
                 )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Outlined.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                Text(
-                    text = "Image Studio (Nano Banana)",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            GeminiModelSpec.IMAGE_MODELS.forEach { spec ->
-                ModelSpecCard(
-                    spec = spec,
-                    isSelected = spec.modelId == selectedModel.modelId,
-                    onClick = { onSelectModel(spec) },
-                )
+            if (hasBlazePlan) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "Image Studio (Nano Banana · Blaze)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                GeminiModelSpec.IMAGE_MODELS.forEach { spec ->
+                    ModelSpecCard(
+                        spec = spec,
+                        isSelected = spec.modelId == selectedModel.modelId,
+                        onClick = { onSelectModel(spec) },
+                    )
+                }
             }
 
-            if (catalogSync.syncedModels.isNotEmpty()) {
+            val visibleSynced = remember(catalogSync.syncedModels, hasBlazePlan) {
+                catalogSync.syncedModels.filter { hasBlazePlan || !it.requiresBlaze }
+            }
+            if (visibleSynced.isNotEmpty()) {
                 Text(
-                    text = "Approved from Web AI Studio (${catalogSync.syncedModels.size})",
+                    text = "Approved from Web AI Studio (${visibleSynced.size})",
                     style = MaterialTheme.typography.titleSmall,
                     color = EmeraldSync,
                 )
-                catalogSync.syncedModels.forEach { spec ->
+                visibleSynced.forEach { spec ->
                     ModelSpecCard(
                         spec = spec,
                         isSelected = spec.modelId == selectedModel.modelId,
@@ -661,7 +718,10 @@ fun RunSettingsSheet(
                 onValueChange = { onMaxTokensChange((it / 256f).roundToInt() * 256) },
             )
 
-            // Live Web AI Studio Parity Checklist
+            // Live Web AI Studio Parity Checklist (filtered to plan tier)
+            val visibleFeatures = remember(state.catalogSync.webFeatures, state.hasBlazePlan) {
+                state.catalogSync.webFeatures.filter { state.hasBlazePlan || it.id != "nano_banana" }
+            }
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -673,11 +733,15 @@ fun RunSettingsSheet(
                     modifier = Modifier.padding(12.dp),
                 ) {
                     Text(
-                        text = "AI Studio Mobile Parity (${state.catalogSync.webFeatures.size} live features)",
+                        text = if (state.hasBlazePlan) {
+                            "AI Studio Parity (${visibleFeatures.size} features · Blaze)"
+                        } else {
+                            "Included Free on Spark (${visibleFeatures.size} features)"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = EmeraldSync,
                     )
-                    state.catalogSync.webFeatures.forEach { feat ->
+                    visibleFeatures.forEach { feat ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
