@@ -2,6 +2,7 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -23,8 +24,6 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -125,6 +124,13 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class RootStage { CONNECTING, AUTH, SHELL }
+
+private val NAV_TABS = listOf(
+    StudioTab.BUILD,
+    StudioTab.PROJECTS,
+    StudioTab.PROMPTS,
+    StudioTab.GITHUB,
+)
 
 @Composable
 private fun StudioRoot(
@@ -338,6 +344,10 @@ private fun StudioShell(
         }
     }
 
+    BackHandler(enabled = activeTab == StudioTab.UPDATES && !showSettings) {
+        activeTab = StudioTab.BUILD
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 680.dp
 
@@ -347,7 +357,7 @@ private fun StudioShell(
             bottomBar = {
                 if (!useRail) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        StudioTab.entries.forEach { tab ->
+                        NAV_TABS.forEach { tab ->
                             val selected = activeTab == tab
                             NavigationBarItem(
                                 selected = selected,
@@ -357,19 +367,10 @@ private fun StudioShell(
                                     activeTab = tab
                                 },
                                 icon = {
-                                    if (tab == StudioTab.UPDATES && hasUpdateBadge) {
-                                        BadgedBox(badge = { Badge() }) {
-                                            Icon(
-                                                imageVector = tabIcon(tab, selected),
-                                                contentDescription = tab.label,
-                                            )
-                                        }
-                                    } else {
-                                        Icon(
-                                            imageVector = tabIcon(tab, selected),
-                                            contentDescription = tab.label,
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = tabIcon(tab, selected),
+                                        contentDescription = tab.label,
+                                    )
                                 },
                                 label = { Text(tab.label, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_tab_${tab.route}"),
@@ -387,7 +388,7 @@ private fun StudioShell(
             ) {
                 if (useRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                        StudioTab.entries.forEach { tab ->
+                        NAV_TABS.forEach { tab ->
                             val selected = activeTab == tab
                             NavigationRailItem(
                                 selected = selected,
@@ -397,19 +398,10 @@ private fun StudioShell(
                                     activeTab = tab
                                 },
                                 icon = {
-                                    if (tab == StudioTab.UPDATES && hasUpdateBadge) {
-                                        BadgedBox(badge = { Badge() }) {
-                                            Icon(
-                                                imageVector = tabIcon(tab, selected),
-                                                contentDescription = tab.label,
-                                            )
-                                        }
-                                    } else {
-                                        Icon(
-                                            imageVector = tabIcon(tab, selected),
-                                            contentDescription = tab.label,
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = tabIcon(tab, selected),
+                                        contentDescription = tab.label,
+                                    )
                                 },
                                 label = { Text(tab.label) },
                                 modifier = Modifier.testTag("rail_tab_${tab.route}"),
@@ -433,6 +425,7 @@ private fun StudioShell(
                                 promptsInitialSubTab = subTab
                                 activeTab = StudioTab.PROMPTS
                             },
+                            hasUpdateBadge = hasUpdateBadge,
                         )
                         StudioTab.PROJECTS -> ProjectsScreen(
                             projectsState = projectsState,
@@ -597,6 +590,18 @@ private fun StudioShell(
             gitHubState = gitHubState,
             gitHubToken = gitHubViewModel.getActiveTokenForProfile(),
             updaterState = updaterState,
+            projects = projects,
+            isolationConfigs = isolationConfigs,
+            hasBlazePlan = buildState.hasBlazePlan,
+            tokenSaverEnabled = buildState.tokenSaverEnabled,
+            hasUpdateBadge = hasUpdateBadge,
+            onToggleBlazePlan = studioViewModel::setHasBlazePlan,
+            onToggleTokenSaver = studioViewModel::toggleTokenSaver,
+            onOpenDatabasesHub = {
+                showSettings = false
+                promptsInitialSubTab = 1
+                activeTab = StudioTab.PROMPTS
+            },
             onSelectTheme = { mode ->
                 scope.launch { prefsStore.setThemeMode(mode) }
             },
@@ -616,6 +621,7 @@ private fun StudioShell(
             },
             onOpenUpdatesTab = {
                 showSettings = false
+                updatesInitialSubTab = 0
                 activeTab = StudioTab.UPDATES
             },
             onCopyFeedback = { msg ->

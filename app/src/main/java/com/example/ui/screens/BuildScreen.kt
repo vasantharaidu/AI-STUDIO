@@ -55,12 +55,16 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.AlertDialog
@@ -129,6 +133,7 @@ fun BuildScreen(
     viewModel: StudioViewModel,
     onOpenSettings: () -> Unit,
     onOpenStudioHub: (subTab: Int) -> Unit = {},
+    hasUpdateBadge: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -136,6 +141,7 @@ fun BuildScreen(
     val listState = rememberLazyListState()
 
     var showModelSheet by remember { mutableStateOf(false) }
+    var showToolsSheet by remember { mutableStateOf(false) }
     var showRunSettingsSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showGetCodeSheet by remember { mutableStateOf(false) }
@@ -223,35 +229,14 @@ fun BuildScreen(
                     )
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = { showCompareSheet = true },
-                        modifier = Modifier.testTag("compare_models_button"),
+                        onClick = { showToolsSheet = true },
+                        modifier = Modifier.testTag("build_tools_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.CompareArrows,
-                            contentDescription = "Compare two models",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = { showGetCodeSheet = true },
-                        modifier = Modifier.testTag("get_code_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Code,
-                            contentDescription = "Get code snippet",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = { showRunSettingsSheet = true },
-                        modifier = Modifier.testTag("run_settings_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Tune,
-                            contentDescription = stringResource(R.string.build_run_settings),
+                            imageVector = Icons.Outlined.Widgets,
+                            contentDescription = "Studio tools",
                             tint = if (
                                 state.outputMode == OutputMode.JSON ||
-                                state.systemInstruction.isNotBlank() ||
                                 state.enableGoogleSearch ||
                                 state.enableUrlContext ||
                                 state.enableCodeExecution
@@ -272,11 +257,21 @@ fun BuildScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    AvatarActionButton(
-                        photoUrl = userPhotoUrl,
-                        displayName = userDisplayName,
-                        onClick = onOpenSettings,
-                    )
+                    if (hasUpdateBadge) {
+                        BadgedBox(badge = { Badge() }) {
+                            AvatarActionButton(
+                                photoUrl = userPhotoUrl,
+                                displayName = userDisplayName,
+                                onClick = onOpenSettings,
+                            )
+                        }
+                    } else {
+                        AvatarActionButton(
+                            photoUrl = userPhotoUrl,
+                            displayName = userDisplayName,
+                            onClick = onOpenSettings,
+                        )
+                    }
                 }
 
                 // Active session / mode strip
@@ -450,19 +445,19 @@ fun BuildScreen(
         ) {
             if (state.messages.isEmpty()) {
                 Column(
-                    verticalArrangement = Arrangement.Top,
+                    verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 580.dp)
+                        .widthIn(max = 540.dp)
                         .align(Alignment.Center)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(58.dp)
+                            .size(54.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.primaryContainer),
                     ) {
@@ -470,10 +465,10 @@ fun BuildScreen(
                             imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text(
                         text = stringResource(R.string.build_empty_title),
                         style = MaterialTheme.typography.headlineMedium,
@@ -481,180 +476,50 @@ fun BuildScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = stringResource(R.string.build_empty_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = if (state.tokenSaverEnabled) {
+                            "Clean chat mode · Smart Token Saver keeps answers sharp & minimal."
+                        } else {
+                            stringResource(R.string.build_empty_subtitle)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(16.dp))
-                    // Integrated Builder Hub Shortcuts
+                    // Compact Chat Action Bar (details live neatly in Tools sheet)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         FilterChip(
                             selected = false,
-                            onClick = { onOpenStudioHub(1) },
-                            leadingIcon = { Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Free Databases") },
-                            modifier = Modifier.testTag("build_open_databases_chip"),
+                            onClick = { showToolsSheet = true },
+                            leadingIcon = { Icon(Icons.Outlined.Widgets, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Tools & Coach") },
+                            modifier = Modifier.testTag("empty_open_tools_chip"),
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { onOpenStudioHub(2) },
-                            leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Theme Packs") },
-                            modifier = Modifier.testTag("build_open_themes_chip"),
+                            onClick = { showCompareSheet = true },
+                            leadingIcon = { Icon(Icons.Outlined.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Compare") },
+                            modifier = Modifier.testTag("empty_compare_chip"),
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { viewModel.enhancePromptDraft() },
-                            leadingIcon = {
-                                if (state.isEnhancingPrompt) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                                } else {
-                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                }
-                            },
-                            label = { Text(if (state.isEnhancingPrompt) "Thinking…" else "Auto-Suggest App") },
-                            modifier = Modifier.testTag("build_auto_suggest_chip"),
+                            onClick = { showGetCodeSheet = true },
+                            leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Get Code") },
+                            modifier = Modifier.testTag("empty_get_code_chip"),
                         )
                     }
-                    if (projects.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp))
-                        val linkedProject = projects.firstOrNull { it.id == state.activeProjectId }
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                1.dp,
-                                if (linkedProject != null) EmeraldSync.copy(alpha = 0.45f)
-                                else MaterialTheme.colorScheme.outlineVariant,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("linked_app_coach_card"),
-                        ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(12.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = if (linkedProject != null) EmeraldSync else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (linkedProject != null) "AI Coach for ${linkedProject.name}" else "Link an App for Tailored Suggestions",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        val isoBadge = linkedProject?.let { isolationConfigs[it.id]?.summaryBadge() }
-                                        Text(
-                                            text = if (linkedProject != null) {
-                                                "${isoBadge ?: "ISOLATED DB"} · Learns from your build history"
-                                            } else {
-                                                "Tap a project below to get personalized next steps"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (linkedProject != null) {
-                                        IconButton(
-                                            onClick = { viewModel.refreshCoachSuggestions(linkedProject) },
-                                            enabled = !state.isLoadingCoach,
-                                            modifier = Modifier.testTag("refresh_coach_suggestions_button"),
-                                        ) {
-                                            if (state.isLoadingCoach) {
-                                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                            } else {
-                                                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh Coach Suggestions", modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                    }
-                                }
-
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    projects.take(6).forEach { proj ->
-                                        FilterChip(
-                                            selected = state.activeProjectId == proj.id,
-                                            onClick = { viewModel.linkProjectToBuild(proj) },
-                                            label = { Text(proj.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        )
-                                    }
-                                }
-
-                                if (linkedProject != null) {
-                                    when {
-                                        state.isLoadingCoach -> {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.padding(vertical = 4.dp),
-                                            ) {
-                                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                                Text(
-                                                    text = "Analyzing ${linkedProject.name} & your recent goals…",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                        state.coachError != null -> {
-                                            Text(
-                                                text = state.coachError,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.error,
-                                            )
-                                        }
-                                        state.coachSuggestions.isNotEmpty() -> {
-                                            state.coachSuggestions.forEach { sug ->
-                                                Surface(
-                                                    onClick = { viewModel.applyCoachSuggestion(sug) },
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                ) {
-                                                    Column(modifier = Modifier.padding(10.dp)) {
-                                                        Text(
-                                                            text = sug.title,
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                            color = MaterialTheme.colorScheme.primary,
-                                                        )
-                                                        if (sug.reason.isNotBlank()) {
-                                                            Text(
-                                                                text = sug.reason,
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(18.dp))
+                    // Minimal starter prompts (clean 2x2 grid)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        StarterCatalog.quickPrompts.forEach { (title, prompt) ->
+                        StarterCatalog.quickPrompts.take(4).forEach { (title, prompt) ->
                             Surface(
                                 onClick = { viewModel.sendPrompt(prompt) },
                                 shape = RoundedCornerShape(14.dp),
@@ -662,21 +527,14 @@ fun BuildScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth(0.48f),
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = prompt,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                )
                             }
                         }
                     }
@@ -854,18 +712,19 @@ fun BuildScreen(
                     }
                     item {
                         FilterChip(
-                            selected = false,
-                            onClick = { onOpenStudioHub(1) },
-                            leadingIcon = { Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = { Text("Free DBs") },
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = false,
-                            onClick = { onOpenStudioHub(2) },
-                            leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = { Text("Themes") },
+                            selected = state.tokenSaverEnabled,
+                            onClick = { viewModel.toggleTokenSaver() },
+                            leadingIcon = { Icon(Icons.Outlined.Savings, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = {
+                                Text(
+                                    if (state.lastTokensSaved > 0 && state.tokenSaverEnabled) {
+                                        "Saver -${state.lastTokensSaved}"
+                                    } else {
+                                        "Saver"
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("composer_token_saver_chip"),
                         )
                     }
                     item {
@@ -1020,6 +879,23 @@ fun BuildScreen(
                 }
             }
         }
+    }
+
+    if (showToolsSheet) {
+        BuildToolsSheet(
+            state = state,
+            projects = projects,
+            isolationConfigs = isolationConfigs,
+            onToggleTokenSaver = viewModel::toggleTokenSaver,
+            onOpenRunSettings = { showRunSettingsSheet = true },
+            onOpenCompare = { showCompareSheet = true },
+            onOpenGetCode = { showGetCodeSheet = true },
+            onOpenStudioHub = onOpenStudioHub,
+            onLinkProject = viewModel::linkProjectToBuild,
+            onRefreshCoach = viewModel::refreshCoachSuggestions,
+            onApplyCoachSuggestion = viewModel::applyCoachSuggestion,
+            onDismiss = { showToolsSheet = false },
+        )
     }
 
     if (showModelSheet) {

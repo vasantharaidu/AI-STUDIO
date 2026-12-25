@@ -135,11 +135,13 @@ class StudioViewModel(
         viewModelScope.launch {
             val savedModelId = preferencesStore.defaultModelId.first()
             val blazeEnabled = preferencesStore.hasBlazePlan.first()
+            val saverEnabled = preferencesStore.tokenSaverEnabled.first()
             val rawSpec = GeminiModelSpec.byId(savedModelId)
             val spec = if (rawSpec.requiresBlaze && !blazeEnabled) GeminiModelSpec.DEFAULT else rawSpec
             _buildState.update {
                 it.copy(
                     hasBlazePlan = blazeEnabled,
+                    tokenSaverEnabled = saverEnabled,
                     selectedModel = spec,
                     thinkingOption = spec.defaultThinkingLevel,
                 )
@@ -312,6 +314,22 @@ class StudioViewModel(
             )
         }
         viewModelScope.launch { preferencesStore.setHasBlazePlan(enabled) }
+    }
+
+    fun toggleTokenSaver() {
+        val next = !_buildState.value.tokenSaverEnabled
+        _buildState.update { cur ->
+            cur.copy(
+                tokenSaverEnabled = next,
+                lastTokensSaved = if (next) cur.lastTokensSaved else 0,
+                statusSnackbar = if (next) {
+                    "Smart Token Saver ON — trims repetitive turns for crisp, low-token replies."
+                } else {
+                    "Smart Token Saver OFF — sending full conversation history."
+                },
+            )
+        }
+        viewModelScope.launch { preferencesStore.setTokenSaverEnabled(next) }
     }
 
     fun allAvailableModels(): List<GeminiModelSpec> =
@@ -489,9 +507,38 @@ class StudioViewModel(
             }
         }
 
-        val historyTurns = state.messages
+        val rawHistoryTurns = state.messages
             .filter { !it.isError && it.text.isNotBlank() }
             .map { ChatTurnInput(role = if (it.role == "model") "model" else "user", text = it.text) }
+
+        val historyTurns: List<ChatTurnInput>
+        val savedTokEst: Int
+        if (state.tokenSaverEnabled && rawHistoryTurns.isNotEmpty()) {
+            val seenUserPrompts = mutableSetOf<String>()
+            val deduped = buildList {
+                var skipNextModel = false
+                for (turn in rawHistoryTurns) {
+                    if (turn.role == "user") {
+                        val norm = turn.text.trim().lowercase().replace(Regex("\\s+"), " ")
+                        if (norm.isNotEmpty() && !seenUserPrompts.add(norm)) {
+                            skipNextModel = true
+                            continue
+                        }
+                        skipNextModel = false
+                        add(turn)
+                    } else if (!skipNextModel) {
+                        add(turn)
+                    }
+                }
+            }
+            historyTurns = deduped.takeLast(6)
+            val rawChars = rawHistoryTurns.sumOf { it.text.length }
+            val trimmedChars = historyTurns.sumOf { it.text.length }
+            savedTokEst = ((rawChars - trimmedChars).coerceAtLeast(0) + 3) / 4
+        } else {
+            historyTurns = rawHistoryTurns
+            savedTokEst = 0
+        }
 
         val userBubble = ChatBubbleItem(
             id = UUID.randomUUID().toString(),
@@ -523,6 +570,7 @@ class StudioViewModel(
                 attachedImages = emptyList(),
                 attachedFiles = emptyList(),
                 isGenerating = true,
+                lastTokensSaved = savedTokEst,
                 fallbackBanner = null,
             )
         }
@@ -532,11 +580,15 @@ class StudioViewModel(
             isolationStore.recordActivity(userId, basePrompt)
         }
 
-        // Inject strict DB isolation context when linked to a specific app
+        // Inject strict DB isolation context when linked to a specific app + concise token saver rule
         val linkedProject = (projectsState.value as? UiDataState.Success)?.data
             ?.firstOrNull { it.id == state.activeProjectId }
         val effectiveSystemInstruction = buildString {
             if (state.systemInstruction.isNotBlank()) append(state.systemInstruction.trim())
+            if (state.tokenSaverEnabled) {
+                if (isNotEmpty()) append("\n\n")
+                append("Be concise and direct. Deliver high-quality, ready-to-use output with minimum tokens and zero repetitive filler.")
+            }
             if (linkedProject != null) {
                 val isoCfg = _isolationConfigs.value[linkedProject.id]
                 if (isNotEmpty()) append("\n\n")
