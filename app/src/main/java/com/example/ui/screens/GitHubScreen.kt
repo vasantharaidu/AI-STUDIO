@@ -32,7 +32,9 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -106,6 +109,7 @@ fun GitHubScreen(
     var modeTab by remember(initialModeTab) { mutableIntStateOf(initialModeTab) } // 0 = Repos, 1 = Push, 2 = Secrets
     var inspectingRepo by remember { mutableStateOf(false) }
     var showCreateRepoDialog by remember { mutableStateOf(false) }
+    var showReplaceTokenDialog by remember { mutableStateOf(false) }
 
     if (state.isConnected && inspectingRepo && state.selectedRepo != null) {
         BackHandler {
@@ -145,6 +149,9 @@ fun GitHubScreen(
                 )
             }
             if (state.isConnected) {
+                IconButton(onClick = { showReplaceTokenDialog = true }) {
+                    Icon(Icons.Outlined.Key, contentDescription = "Replace GitHub token & permissions")
+                }
                 IconButton(onClick = { gitHubViewModel.refreshRepositories() }) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Refresh repositories")
                 }
@@ -245,6 +252,7 @@ fun GitHubScreen(
                     onUploadSecret = gitHubViewModel::uploadRepoSecret,
                     onCommitFile = gitHubViewModel::pushDirectFile,
                     onPushWorkflow = onPushWorkflow,
+                    onOpenReplaceToken = { showReplaceTokenDialog = true },
                     modifier = Modifier.weight(1f),
                 )
             } else if (modeTab == 1) {
@@ -309,6 +317,18 @@ fun GitHubScreen(
                 }
             },
             onDismiss = { showCreateRepoDialog = false },
+        )
+    }
+
+    if (showReplaceTokenDialog) {
+        ReplaceTokenDialog(
+            isUpdating = state.isCheckingConnection,
+            onReplace = { newToken ->
+                gitHubViewModel.replaceToken(newToken) {
+                    showReplaceTokenDialog = false
+                }
+            },
+            onDismiss = { showReplaceTokenDialog = false },
         )
     }
 }
@@ -415,19 +435,93 @@ private fun GitHubConnectCard(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 ) {
+                    val uriHandler = LocalUriHandler.current
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(12.dp),
                     ) {
-                        Text("How to get a token:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-                        Text("1. Open github.com → Settings → Developer settings", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("2. Create a Fine-grained or Classic token with repo scope", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("3. Token is encrypted with Android Keystore AES-256 on this device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Recommended: 1-tap full permissions token", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Text("1. Tap below to open GitHub with repo + workflow scopes pre-selected (full sync, push, secrets & CI builds).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("2. Scroll down, click Generate token, copy it, and paste above.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("3. Encrypted locally with Android Keystore AES-256.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(
+                            onClick = {
+                                uriHandler.openUri("https://github.com/settings/tokens/new?description=Studio%20Mobile&scopes=repo,workflow")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Create GitHub Token (repo + workflow)")
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ReplaceTokenDialog(
+    isUpdating: Boolean,
+    onReplace: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    var tokenInput by remember { mutableStateOf("") }
+    var reveal by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update GitHub Token & Permissions") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "To use Repos, Push, CI Workflows, and Actions Secrets without 403 errors, generate a Classic token with 'repo' + 'workflow' scopes (pre-checked below), or give a Fine-grained token Contents, Actions & Secrets Read/Write.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = {
+                        uriHandler.openUri("https://github.com/settings/tokens/new?description=Studio%20Mobile&scopes=repo,workflow")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open GitHub (Pre-filled Scopes)")
+                }
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    label = { Text("Paste new token") },
+                    placeholder = { Text("ghp_… or github_pat_…") },
+                    singleLine = true,
+                    visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { reveal = !reveal }) {
+                            Icon(
+                                imageVector = if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (reveal) "Hide token" else "Show token",
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onReplace(tokenInput.trim()) },
+                enabled = tokenInput.isNotBlank() && !isUpdating,
+            ) {
+                Text(if (isUpdating) "Verifying…" else "Save Token")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

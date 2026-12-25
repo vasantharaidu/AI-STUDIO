@@ -50,6 +50,9 @@ interface GitHubApiService {
     @GET("user")
     suspend fun getAuthenticatedUser(): GitHubUser
 
+    @GET("user")
+    suspend fun getAuthenticatedUserResponse(): Response<GitHubUser>
+
     @GET("user/repos")
     suspend fun listRepositories(
         @Query("sort") sort: String = "updated",
@@ -172,6 +175,24 @@ interface GitHubApiService {
     ): Response<Unit>
 }
 
+data class GitHubTokenDiagnostic(
+    val isFineGrained: Boolean,
+    val oauthScopes: List<String>,
+    val hasRepoScope: Boolean?,
+    val hasWorkflowScope: Boolean?,
+) {
+    val tokenTypeLabel: String
+        get() = if (isFineGrained) "Fine-grained PAT" else "Classic PAT"
+
+    val hasAllClassicScopes: Boolean
+        get() = !isFineGrained && hasRepoScope == true && hasWorkflowScope == true
+}
+
+data class GitHubVerifiedAccount(
+    val user: GitHubUser,
+    val diagnostic: GitHubTokenDiagnostic,
+)
+
 class GitHubRepository {
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
@@ -204,27 +225,86 @@ class GitHubRepository {
             .create(GitHubApiService::class.java)
     }
 
+    private fun parseGitHubErrorMessage(e: HttpException): String? {
+        return try {
+            val raw = e.response()?.errorBody()?.string().orEmpty()
+            if (raw.isBlank()) return null
+            val obj = org.json.JSONObject(raw)
+            obj.optString("message").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun readableError(e: Exception): String {
         return if (e is HttpException) {
+            val ghMessage = parseGitHubErrorMessage(e)
+            val remaining = e.response()?.headers()?.get("X-RateLimit-Remaining")
+            val acceptedPerms = e.response()?.headers()?.get("X-Accepted-GitHub-Permissions")
             when (e.code()) {
-                401 -> "Invalid or expired GitHub token (401). Check your PAT."
-                403 -> "GitHub permission denied or rate limit reached (403). Fine-grained PATs need Contents + Actions Secrets write access."
-                404 -> "Repository, branch, or file not found (404)."
+                401 -> "GitHub token is invalid or expired (401). Tap Replace Token to sign in again."
+                403 -> {
+                    when {
+                        remaining == "0" -> "GitHub API rate limit reached (403). Wait a few minutes and tap Refresh."
+                        ghMessage?.contains("resource not accessible", ignoreCase = true) == true -> {
+                            val needed = if (!acceptedPerms.isNullOrBlank()) " Needs: $acceptedPerms." else " Needs: Contents, Actions & Secrets (Read/Write)."
+                            "Token lacks permission for this action (403).$needed"
+                        }
+                        ghMessage?.contains("workflow", ignoreCase = true) == true -> {
+                            "Token needs the 'workflow' permission to push CI files (403). Replace your token with repo + workflow scopes."
+                        }
+                        !ghMessage.isNullOrBlank() -> "GitHub 403: $ghMessage"
+                        else -> "GitHub permission denied (403). Make sure your token has repo + workflow (Classic) or Contents, Actions & Secrets Read/Write (Fine-grained)."
+                    }
+                }
+                404 -> {
+                    if (!ghMessage.isNullOrBlank() && ghMessage.contains("not found", ignoreCase = true)) {
+                        "Not found on GitHub (404). Make sure your token has access to this repository."
+                    } else {
+                        "Repository, branch, or file not found (404)."
+                    }
+                }
                 409 -> "Branch conflict (409). Refresh branches and retry."
-                422 -> "GitHub validation error (422). Check repo name or file paths."
-                else -> "GitHub API error (${e.code()})."
+                422 -> ghMessage?.let { "GitHub validation error (422): $it" }
+                    ?: "GitHub validation error (422). Check repo name or file paths."
+                else -> ghMessage?.let { "GitHub API error (${e.code()}): $it" }
+                    ?: "GitHub API error (${e.code()})."
             }
         } else {
             e.localizedMessage ?: "Network error contacting GitHub."
         }
     }
 
-    suspend fun verifyAndFetchUser(token: String): Result<GitHubUser> = withContext(Dispatchers.IO) {
+    suspend fun verifyAndFetchUser(token: String): Result<GitHubUser> =
+        verifyAndFetchAccount(token).map { it.user }
+
+    suspend fun verifyAndFetchAccount(token: String): Result<GitHubVerifiedAccount> = withContext(Dispatchers.IO) {
         try {
             val clean = token.trim()
             require(clean.isNotBlank()) { "Please enter a GitHub Personal Access Token." }
-            val user = buildService(clean).getAuthenticatedUser()
-            Result.success(user)
+            val response = buildService(clean).getAuthenticatedUserResponse()
+            if (!response.isSuccessful) {
+                throw HttpException(response)
+            }
+            val user = response.body() ?: error("GitHub returned an empty user profile.")
+            val isFineGrained = clean.startsWith("github_pat_")
+            val rawScopes = response.headers()["X-OAuth-Scopes"].orEmpty()
+            val scopes = rawScopes.split(",")
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+            val hasRepo = if (isFineGrained) null else ("repo" in scopes)
+            val hasWorkflow = if (isFineGrained) null else ("workflow" in scopes)
+            Result.success(
+                GitHubVerifiedAccount(
+                    user = user,
+                    diagnostic = GitHubTokenDiagnostic(
+                        isFineGrained = isFineGrained,
+                        oauthScopes = scopes,
+                        hasRepoScope = hasRepo,
+                        hasWorkflowScope = hasWorkflow,
+                    ),
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

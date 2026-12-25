@@ -13,6 +13,7 @@ import com.example.data.model.OutputMode
 import com.example.data.model.PushResult
 import com.example.data.model.SchemaFieldType
 import com.example.data.model.ThinkingOption
+import com.example.data.remote.GitHubTokenDiagnostic
 
 enum class StudioTab(val route: String, val label: String) {
     BUILD("build", "Build"),
@@ -75,6 +76,7 @@ data class GitHubUiState(
     val isCheckingConnection: Boolean = false,
     val isConnected: Boolean = false,
     val user: GitHubUser? = null,
+    val tokenDiagnostic: GitHubTokenDiagnostic? = null,
     val isLoadingRepos: Boolean = false,
     val repos: List<GitHubRepo> = emptyList(),
     val repoQuery: String = "",
@@ -92,6 +94,8 @@ data class GitHubUiState(
     val isCreatingRepo: Boolean = false,
     val repoSecrets: List<ActionsSecretSummary> = emptyList(),
     val isLoadingSecrets: Boolean = false,
+    val secretsAccessDenied: Boolean = false,
+    val secretsNotice: String? = null,
     val isUploadingSecret: Boolean = false,
     val isPushingFile: Boolean = false,
     val isSyncingProject: Boolean = false,

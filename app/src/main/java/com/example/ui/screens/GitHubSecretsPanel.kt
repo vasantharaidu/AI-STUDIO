@@ -30,11 +30,13 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -85,10 +87,12 @@ fun GitHubSecretsPanel(
     onUploadSecret: (name: String, value: String, onDone: () -> Unit) -> Unit,
     onCommitFile: (path: String, content: String, message: String, onDone: () -> Unit) -> Unit,
     onPushWorkflow: (repo: GitHubRepo, branch: String) -> Unit,
+    onOpenReplaceToken: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
 
     var googleServicesJson by remember { mutableStateOf("") }
     var googleServicesWarning by remember { mutableStateOf<String?>(null) }
@@ -270,7 +274,55 @@ fun GitHubSecretsPanel(
                             }
                         }
                     }
-                    if (state.repoSecrets.isEmpty()) {
+                    if (state.secretsNotice != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AmberThink.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, AmberThink.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp),
+                            ) {
+                                Text(
+                                    text = state.secretsNotice,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Detected: ${state.tokenDiagnostic?.tokenTypeLabel ?: "GitHub Token"}" +
+                                        (state.tokenDiagnostic?.oauthScopes?.takeIf { it.isNotEmpty() }?.let { " · Scopes: ${it.joinToString(", ")}" } ?: "") +
+                                        "\nNote: GitHub itself controls permissions per token. Use a Classic token with 'repo' + 'workflow' (fastest), or enable Contents, Actions & Secrets (Read/Write) on your Fine-grained token. You can still use 'Commit File' below right now.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            uriHandler.openUri("https://github.com/settings/tokens/new?description=Studio%20Mobile&scopes=repo,workflow")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Fix Token", maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onOpenReplaceToken,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Paste New", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    } else if (state.repoSecrets.isEmpty()) {
                         Text(
                             text = "No Actions secrets found for this repository yet. Values are encrypted on-device before upload.",
                             style = MaterialTheme.typography.bodySmall,
@@ -307,11 +359,20 @@ fun GitHubSecretsPanel(
                             }
                         }
                     }
-                    Text(
-                        text = "Tip: Fine-grained PATs need Repository → Contents (Read/Write) and Secrets (Read/Write).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Token: ${state.tokenDiagnostic?.tokenTypeLabel ?: "Connected"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onOpenReplaceToken) {
+                            Text("Replace Token")
+                        }
+                    }
                 }
             }
         }

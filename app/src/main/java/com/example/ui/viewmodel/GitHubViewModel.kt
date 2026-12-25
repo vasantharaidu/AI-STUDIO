@@ -39,7 +39,74 @@ class GitHubViewModel(
         connectWithToken(saved, persist = false)
     }
 
-    fun connectWithToken(rawToken: String, persist: Boolean = true) {
+    fun connectWithToken(rawToken: String, persist: Boolean = true, preserveRepo: Boolean = false) {
+        val token = rawToken.trim()
+        if (token.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Please paste a GitHub Personal Access Token.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCheckingConnection = true,
+                    errorMessage = null,
+                    infoMessage = null,
+                    secretsAccessDenied = false,
+                    secretsNotice = null,
+                )
+            }
+            gitHubRepository.verifyAndFetchAccount(token)
+                .onSuccess { verified ->
+                    activeToken = token
+                    if (persist) {
+                        tokenStore.saveGitHubToken(userId, token)
+                    }
+                    val missingHint = when {
+                        verified.diagnostic.isFineGrained -> null
+                        verified.diagnostic.hasRepoScope == false ->
+                            "Note: This Classic token is missing 'repo' scope. Push & Secrets won't work until updated."
+                        verified.diagnostic.hasWorkflowScope == false ->
+                            "Note: Add 'workflow' scope if you want to push CI auto-update workflows."
+                        else -> null
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isCheckingConnection = false,
+                            isConnected = true,
+                            user = verified.user,
+                            tokenDiagnostic = verified.diagnostic,
+                            errorMessage = null,
+                            secretsAccessDenied = false,
+                            secretsNotice = missingHint,
+                            infoMessage = if (persist) {
+                                if (preserveRepo) "Token updated for @${verified.user.login}!"
+                                else "Connected as @${verified.user.login}"
+                            } else null,
+                        )
+                    }
+                    refreshRepositories()
+                    if (preserveRepo && _uiState.value.selectedRepo != null) {
+                        loadRepoSecrets()
+                    }
+                }
+                .onFailure { err ->
+                    if (!persist && !preserveRepo) {
+                        tokenStore.clearGitHubToken(userId)
+                        activeToken = null
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isCheckingConnection = false,
+                            isConnected = if (preserveRepo) it.isConnected else false,
+                            user = if (preserveRepo) it.user else null,
+                            errorMessage = err.localizedMessage ?: "Failed to connect to GitHub.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun replaceToken(rawToken: String, onSuccess: () -> Unit = {}) {
         val token = rawToken.trim()
         if (token.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "Please paste a GitHub Personal Access Token.") }
@@ -47,34 +114,32 @@ class GitHubViewModel(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingConnection = true, errorMessage = null, infoMessage = null) }
-            gitHubRepository.verifyAndFetchUser(token)
-                .onSuccess { user ->
+            gitHubRepository.verifyAndFetchAccount(token)
+                .onSuccess { verified ->
                     activeToken = token
-                    if (persist) {
-                        tokenStore.saveGitHubToken(userId, token)
-                    }
+                    tokenStore.saveGitHubToken(userId, token)
                     _uiState.update {
                         it.copy(
                             isCheckingConnection = false,
                             isConnected = true,
-                            user = user,
-                            errorMessage = null,
-                            infoMessage = if (persist) "Connected as @${user.login}" else null,
+                            user = verified.user,
+                            tokenDiagnostic = verified.diagnostic,
+                            secretsAccessDenied = false,
+                            secretsNotice = null,
+                            infoMessage = "Token updated (${verified.diagnostic.tokenTypeLabel}) for @${verified.user.login}.",
                         )
                     }
                     refreshRepositories()
+                    if (_uiState.value.selectedRepo != null) {
+                        loadRepoSecrets()
+                    }
+                    onSuccess()
                 }
                 .onFailure { err ->
-                    if (!persist) {
-                        tokenStore.clearGitHubToken(userId)
-                        activeToken = null
-                    }
                     _uiState.update {
                         it.copy(
                             isCheckingConnection = false,
-                            isConnected = false,
-                            user = null,
-                            errorMessage = err.localizedMessage ?: "Failed to connect to GitHub.",
+                            errorMessage = err.localizedMessage ?: "Invalid GitHub token.",
                         )
                     }
                 }
@@ -173,6 +238,8 @@ class GitHubViewModel(
                 previewFileContent = null,
                 lastPushResult = null,
                 repoSecrets = emptyList(),
+                secretsAccessDenied = false,
+                secretsNotice = null,
             )
         }
         loadBranches(repo)
@@ -334,16 +401,39 @@ class GitHubViewModel(
         val token = activeToken ?: return
         val repo = _uiState.value.selectedRepo ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingSecrets = true, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isLoadingSecrets = true,
+                    secretsAccessDenied = false,
+                    secretsNotice = null,
+                )
+            }
             gitHubRepository.listRepoSecrets(token, repo.owner.login, repo.name)
                 .onSuccess { secrets ->
-                    _uiState.update { it.copy(isLoadingSecrets = false, repoSecrets = secrets) }
-                }
-                .onFailure { err ->
                     _uiState.update {
                         it.copy(
                             isLoadingSecrets = false,
-                            errorMessage = err.localizedMessage ?: "Could not load Actions secrets.",
+                            repoSecrets = secrets,
+                            secretsAccessDenied = false,
+                            secretsNotice = null,
+                            errorMessage = null,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Could not load Actions secrets."
+                    val isPermOr403 = msg.contains("403") ||
+                        msg.contains("permission", ignoreCase = true) ||
+                        msg.contains("not accessible", ignoreCase = true) ||
+                        msg.contains("rate limit", ignoreCase = true)
+                    _uiState.update {
+                        it.copy(
+                            isLoadingSecrets = false,
+                            repoSecrets = emptyList(),
+                            secretsAccessDenied = isPermOr403,
+                            secretsNotice = msg,
+                            // Keep permission notice localized inside Secrets card so Commit File stays clean
+                            errorMessage = if (isPermOr403) null else msg,
                         )
                     }
                 }
@@ -372,16 +462,22 @@ class GitHubViewModel(
                 _uiState.update {
                     it.copy(
                         isUploadingSecret = false,
+                        secretsAccessDenied = false,
+                        secretsNotice = null,
                         infoMessage = "Encrypted & saved secret $cleanName in ${repo.fullName}.",
                     )
                 }
                 loadRepoSecrets()
                 onSuccess()
             }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Failed to upload secret $cleanName."
+                val isPermOr403 = msg.contains("403") || msg.contains("permission", ignoreCase = true)
                 _uiState.update {
                     it.copy(
                         isUploadingSecret = false,
-                        errorMessage = err.localizedMessage ?: "Failed to upload secret $cleanName.",
+                        secretsAccessDenied = isPermOr403,
+                        secretsNotice = if (isPermOr403) msg else it.secretsNotice,
+                        errorMessage = if (isPermOr403) null else msg,
                     )
                 }
             }
