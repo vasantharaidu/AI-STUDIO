@@ -25,6 +25,16 @@ import kotlin.random.Random
 
 private const val TAG = "SciFiVisualEngine"
 
+enum class InstallTheme(val title: String) {
+    ROCKET_MISSION("Rocket Mission Ascent"),
+    BATTLEFIELD("Tactical Battlefield Grid"),
+    SPACE_PETROL("Space Station Refuel"),
+    KITE_FLYING("Cosmic Kite Festival"),
+    MOTO_RACING("Neon Highway Racing"),
+    CAR_MANUFACTURING("Robotic Chassis Assembly"),
+    JARVIS_CORE("Jarvis Arc Reactor AI"),
+}
+
 enum class SciFiFieldLayer {
     WARP_STREAKS,
     MATRIX_GRID,
@@ -63,6 +73,7 @@ data class SciFiVisualBlueprint(
     val tertiaryHex: String,
     val backdropTopHex: String,
     val backdropBottomHex: String,
+    val theme: InstallTheme,
     val fieldLayer: SciFiFieldLayer,
     val coreEmblem: SciFiCoreEmblem,
     val hudFrame: SciFiHudFrame,
@@ -140,6 +151,7 @@ class SciFiVisualStore(context: Context) {
         put("tertiaryHex", bp.tertiaryHex)
         put("backdropTopHex", bp.backdropTopHex)
         put("backdropBottomHex", bp.backdropBottomHex)
+        put("theme", bp.theme.name)
         put("fieldLayer", bp.fieldLayer.name)
         put("coreEmblem", bp.coreEmblem.name)
         put("hudFrame", bp.hudFrame.name)
@@ -163,6 +175,8 @@ class SciFiVisualStore(context: Context) {
         tertiaryHex = obj.optString("tertiaryHex", "#22FFB8"),
         backdropTopHex = obj.optString("backdropTopHex", "#060E1C"),
         backdropBottomHex = obj.optString("backdropBottomHex", "#0D0820"),
+        theme = InstallTheme.entries.firstOrNull { it.name == obj.optString("theme") }
+            ?: InstallTheme.ROCKET_MISSION,
         fieldLayer = SciFiFieldLayer.entries.firstOrNull { it.name == obj.optString("fieldLayer") }
             ?: SciFiFieldLayer.WARP_STREAKS,
         coreEmblem = SciFiCoreEmblem.entries.firstOrNull { it.name == obj.optString("coreEmblem") }
@@ -189,10 +203,6 @@ class SciFiVisualStore(context: Context) {
 object SciFiVisualGenerator {
     private const val TIMEOUT_MS = 22_000L
 
-    /**
-     * Generates a brand-new, unique sci-fi visual recipe via Firebase AI Logic (Gemini).
-     * Never repeats previously seen codenames and combines independent procedural rendering layers.
-     */
     suspend fun generateWithAi(
         updateKey: String,
         releaseSummary: String,
@@ -208,8 +218,9 @@ object SciFiVisualGenerator {
                     "primaryHex" to Schema.string(description = "Bright vivid neon hex color like #00F0FF"),
                     "secondaryHex" to Schema.string(description = "Complementary neon hex color like #9B5CFF"),
                     "tertiaryHex" to Schema.string(description = "Third accent hex color like #22FFB8"),
-                    "backdropTopHex" to Schema.string(description = "Very dark rich space/sci-fi top hex color like #06101E"),
-                    "backdropBottomHex" to Schema.string(description = "Very dark rich space/sci-fi bottom hex color like #11061D"),
+                    "backdropTopHex" to Schema.string(description = "Very dark rich top hex color like #06101E"),
+                    "backdropBottomHex" to Schema.string(description = "Very dark rich bottom hex color like #11061D"),
+                    "theme" to Schema.string(description = "One of: ROCKET_MISSION, BATTLEFIELD, SPACE_PETROL, KITE_FLYING, MOTO_RACING, CAR_MANUFACTURING, JARVIS_CORE"),
                     "fieldLayer" to Schema.string(description = "One of: WARP_STREAKS, MATRIX_GRID, SONAR_RINGS, NEBULA_DRIFT, WAVE_SPECTRUM, STAR_LATTICE, DATA_RAIN"),
                     "coreEmblem" to Schema.string(description = "One of: HEX_REACTOR, DIAMOND_PRISM, IRIS_APERTURE, HELIX_PULSE, TURBINE_RING, PULSAR_STAR, OCTA_SHIELD"),
                     "hudFrame" to Schema.string(description = "One of: CORNER_BRACKETS, TECH_CHAMFER, DUAL_RAILS, TARGET_RETICLE"),
@@ -231,17 +242,18 @@ object SciFiVisualGenerator {
                     }
                 },
                 systemInstruction = content {
-                    text("You are a sci-fi UI art director inventing a completely fresh, never-repeated futuristic installation screen design for each new software update. Use bold high-contrast dark backdrops (#040712..#1A0A1F range) with bright glowing neon primary/secondary/tertiary colors. Always pick a vivid, distinct aesthetic different from avoided codenames.")
+                    text("You are a master UI art director creating totally unique, immersive full-screen themes for software updates (Rocket missions, battlefields, space fuel stations, cosmic kite festivals, moto racing, car manufacturing, and Jarvis AI cores). Pick a brand-new theme and glowing neon palette every time.")
                 },
             )
             val seedToken = UUID.randomUUID().toString().replace("-", "").take(6).uppercase(Locale.US)
             val avoidList = avoidCodenames.take(20).joinToString(", ").ifBlank { "none yet" }
             val prompt = """
-                Design a brand-new sci-fi futuristic installation visual (#${generationIndex + 1}, seed $seedToken).
+                Design a brand-new cinematic installation theme (#${generationIndex + 1}, seed $seedToken).
                 Update Version / Key: $updateKey
                 Update Summary: ${releaseSummary.ifBlank { "Fresh Studio Mobile release build" }}
                 Concept Creator: $creatorName
-                DO NOT reuse any of these codenames or look similar: $avoidList
+                Choose a fresh theme among ROCKET_MISSION, BATTLEFIELD, SPACE_PETROL, KITE_FLYING, MOTO_RACING, CAR_MANUFACTURING, JARVIS_CORE.
+                DO NOT reuse any of these codenames: $avoidList
             """.trimIndent()
 
             val response = withTimeout(TIMEOUT_MS) {
@@ -254,6 +266,9 @@ object SciFiVisualGenerator {
             val obj = JSONObject(raw)
             val codename = obj.optString("codename", "VECTOR $seedToken")
                 .trim().uppercase(Locale.US).take(24)
+            val theme = InstallTheme.entries.firstOrNull {
+                it.name.equals(obj.optString("theme").trim(), ignoreCase = true)
+            } ?: InstallTheme.entries[Random.nextInt(InstallTheme.entries.size)]
             val fieldLayer = SciFiFieldLayer.entries.firstOrNull {
                 it.name.equals(obj.optString("fieldLayer").trim(), ignoreCase = true)
             } ?: SciFiFieldLayer.entries[Random.nextInt(SciFiFieldLayer.entries.size)]
@@ -269,13 +284,14 @@ object SciFiVisualGenerator {
                     seedId = seedToken,
                     updateKey = updateKey,
                     codename = codename,
-                    tagline = obj.optString("tagline", "Freshly synthesized futuristic release HUD").trim().take(72),
+                    tagline = obj.optString("tagline", "Cinematic full-screen update experience").trim().take(72),
                     codeTag = "GEN #${generationIndex + 1} // ${updateKey.take(10).uppercase(Locale.US)}",
                     primaryHex = obj.optString("primaryHex", "#00E5FF"),
                     secondaryHex = obj.optString("secondaryHex", "#8B5CF6"),
                     tertiaryHex = obj.optString("tertiaryHex", "#22FFB8"),
                     backdropTopHex = obj.optString("backdropTopHex", "#060D1A"),
                     backdropBottomHex = obj.optString("backdropBottomHex", "#10061C"),
+                    theme = theme,
                     fieldLayer = fieldLayer,
                     coreEmblem = coreEmblem,
                     hudFrame = hudFrame,
@@ -295,10 +311,6 @@ object SciFiVisualGenerator {
         }
     }
 
-    /**
-     * Immediate deterministic seed used while the AI visual is synthesizing or when offline.
-     * Clearly flagged generatedByAi = false so the UI never fakes AI generation.
-     */
     fun localSeedBlueprint(
         updateKey: String,
         creatorName: String,
@@ -313,6 +325,7 @@ object SciFiVisualGenerator {
             Triple("#38BDF8", "#F5C451", "#22FFB8") to ("#07101C" to "#14110A"),
         )
         val (accents, bg) = palettes[h % palettes.size]
+        val theme = InstallTheme.entries[(h + salt) % InstallTheme.entries.size]
         val field = SciFiFieldLayer.entries[(h / 3) % SciFiFieldLayer.entries.size]
         val core = SciFiCoreEmblem.entries[(h / 7) % SciFiCoreEmblem.entries.size]
         val hud = SciFiHudFrame.entries[(h / 11) % SciFiHudFrame.entries.size]
@@ -320,14 +333,15 @@ object SciFiVisualGenerator {
         return SciFiVisualBlueprint(
             seedId = seedId,
             updateKey = updateKey,
-            codename = "PROTO $seedId",
-            tagline = "Ready to synthesize a fresh AI sci-fi look",
+            codename = "${theme.name.replace("_", " ")} $seedId",
+            tagline = "Immersive ${theme.title.lowercase(Locale.US)} installation simulation",
             codeTag = "SEED // ${updateKey.take(10).uppercase(Locale.US)}",
             primaryHex = accents.first,
             secondaryHex = accents.second,
             tertiaryHex = accents.third,
             backdropTopHex = bg.first,
             backdropBottomHex = bg.second,
+            theme = theme,
             fieldLayer = field,
             coreEmblem = core,
             hudFrame = hud,

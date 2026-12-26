@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.core.InstallTheme
 import com.example.core.SciFiCoreEmblem
 import com.example.core.SciFiFieldLayer
 import com.example.core.SciFiHudFrame
@@ -177,6 +178,15 @@ fun SciFiInstallDeck(
                 .background(Brush.verticalGradient(colors = listOf(bgTop, bgBottom))),
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
+                drawThematicBackground(
+                    theme = blueprint.theme,
+                    primary = primary,
+                    secondary = secondary,
+                    tertiary = tertiary,
+                    phase = phaseState.value,
+                    pulse = pulseState.value,
+                    sweep = sweepState.value,
+                )
                 drawProceduralField(
                     layer = blueprint.fieldLayer,
                     primary = primary,
@@ -735,6 +745,115 @@ private fun DrawScope.drawHudFrameOverlay(
             drawCircle(secondary, radius = 3.dp.toPx(), center = Offset(w - inset - 22.dp.toPx(), midY))
             drawLine(color, Offset(inset, inset), Offset(inset + len, inset), stroke)
             drawLine(color, Offset(w - inset - len, h - inset), Offset(w - inset, h - inset), stroke)
+        }
+    }
+}
+
+private fun DrawScope.drawThematicBackground(
+    theme: InstallTheme,
+    primary: Color,
+    secondary: Color,
+    tertiary: Color,
+    phase: Float,
+    pulse: Float,
+    sweep: Float,
+) {
+    val w = size.width
+    val h = size.height
+    val center = Offset(w / 2f, h * 0.4f)
+
+    when (theme) {
+        InstallTheme.ROCKET_MISSION -> {
+            for (i in 0..16) {
+                val py = ((phase * h * 1.5f + i * 45f) % h)
+                val px = center.x + ((i * 37f) % 120f) - 60f
+                drawCircle(primary.copy(alpha = 0.25f), radius = (2f + (i % 3)), center = Offset(px, py))
+            }
+            val flamePath = Path().apply {
+                moveTo(center.x, center.y + 40f)
+                lineTo(center.x - 18f, center.y + 90f + pulse * 20f)
+                lineTo(center.x + 18f, center.y + 90f + pulse * 20f)
+                close()
+            }
+            drawPath(flamePath, Brush.verticalGradient(listOf(primary, Color.Transparent)))
+        }
+        InstallTheme.BATTLEFIELD -> {
+            drawCircle(primary.copy(alpha = 0.15f), radius = w * 0.45f, center = center, style = Stroke(1.5.dp.toPx()))
+            drawCircle(secondary.copy(alpha = 0.2f), radius = w * 0.25f, center = center, style = Stroke(1.dp.toPx()))
+            drawLine(primary.copy(alpha = 0.3f), Offset(center.x - w * 0.45f, center.y), Offset(center.x + w * 0.45f, center.y), 1f)
+            drawLine(primary.copy(alpha = 0.3f), Offset(center.x, center.y - w * 0.45f), Offset(center.x, center.y + w * 0.45f), 1f)
+            drawArc(
+                brush = Brush.sweepGradient(listOf(Color.Transparent, primary.copy(alpha = 0.35f), Color.Transparent), center = center),
+                startAngle = sweep,
+                sweepAngle = 75f,
+                useCenter = true,
+                topLeft = Offset(center.x - w * 0.45f, center.y - w * 0.45f),
+                size = Size(w * 0.9f, w * 0.9f),
+            )
+        }
+        InstallTheme.SPACE_PETROL -> {
+            val nozzleStart = Offset(w * 0.15f, h * 0.2f)
+            val tankCenter = Offset(w * 0.75f, h * 0.6f)
+            drawLine(secondary, nozzleStart, tankCenter, 4.dp.toPx(), StrokeCap.Round)
+            drawCircle(tertiary, radius = 8.dp.toPx(), center = tankCenter)
+            for (i in 0..6) {
+                val t = ((phase + i * 0.15f) % 1f)
+                val cur = Offset(nozzleStart.x + (tankCenter.x - nozzleStart.x) * t, nozzleStart.y + (tankCenter.y - nozzleStart.y) * t)
+                drawCircle(primary.copy(alpha = 0.8f), radius = 3.dp.toPx(), center = cur)
+            }
+        }
+        InstallTheme.KITE_FLYING -> {
+            val kiteCenter = Offset(center.x + cos(phase * 2 * PI).toFloat() * 40f, center.y + sin(phase * PI).toFloat() * 20f)
+            val kitePath = Path().apply {
+                moveTo(kiteCenter.x, kiteCenter.y - 28f)
+                lineTo(kiteCenter.x + 22f, kiteCenter.y)
+                lineTo(kiteCenter.x, kiteCenter.y + 36f)
+                lineTo(kiteCenter.x - 22f, kiteCenter.y)
+                close()
+            }
+            drawPath(kitePath, primary.copy(alpha = 0.85f))
+            for (i in 0..5) {
+                val wy = h * (0.15f + i * 0.14f)
+                val wx = ((phase * w * 1.2f + i * 80f) % w)
+                drawLine(secondary.copy(alpha = 0.3f), Offset(wx, wy), Offset(wx + 60f, wy), 1.5.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        InstallTheme.MOTO_RACING -> {
+            val horizonY = h * 0.3f
+            for (i in -4..4) {
+                val startX = w * 0.5f + i * 14.dp.toPx()
+                val endX = w * 0.5f + i * 75.dp.toPx()
+                drawLine(
+                    brush = Brush.verticalGradient(listOf(primary.copy(alpha = 0.1f), primary.copy(alpha = 0.6f))),
+                    start = Offset(startX, horizonY),
+                    end = Offset(endX, h),
+                    strokeWidth = 2.dp.toPx(),
+                )
+            }
+        }
+        InstallTheme.CAR_MANUFACTURING -> {
+            val armStart = Offset(w * 0.1f, h * 0.15f)
+            val weldPt = Offset(center.x + sin(phase * 2 * PI).toFloat() * 50f, center.y + 20f)
+            drawLine(secondary, armStart, weldPt, 5.dp.toPx(), StrokeCap.Round)
+            drawCircle(tertiary, radius = 10.dp.toPx() * (0.8f + 0.4f * pulse), center = weldPt)
+            for (i in 0..8) {
+                val ang = i * (2 * PI / 8) + sweep
+                val sparkEnd = Offset(weldPt.x + cos(ang).toFloat() * 25f * pulse, weldPt.y + sin(ang).toFloat() * 25f * pulse)
+                drawLine(primary, weldPt, sparkEnd, 1.5.dp.toPx())
+            }
+        }
+        InstallTheme.JARVIS_CORE -> {
+            drawCircle(primary.copy(alpha = 0.25f), radius = w * 0.38f, center = center, style = Stroke(3.dp.toPx()))
+            drawArc(
+                color = tertiary,
+                startAngle = sweep * 1.5f,
+                sweepAngle = 120f,
+                useCenter = false,
+                topLeft = Offset(center.x - w * 0.38f, center.y - w * 0.38f),
+                size = Size(w * 0.76f, w * 0.76f),
+                style = Stroke(4.dp.toPx(), cap = StrokeCap.Round),
+            )
+            drawCircle(Color.White, radius = 8.dp.toPx(), center = center)
         }
     }
 }
