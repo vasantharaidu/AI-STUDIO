@@ -203,6 +203,51 @@ private sealed interface MessageSegment {
 }
 
 private val CODE_FENCE_SPLIT_REGEX = Regex("```([a-zA-Z0-9_+#.-]*)\\s*\\n([\\s\\S]*?)```")
+private val UNCLOSED_FENCE_SPLIT_REGEX = Regex("```([a-zA-Z0-9_+#.-]*)\\s*\\n([\\s\\S]+)$")
+private val RAW_HTML_SPLIT_REGEX = Regex("(?is)(<!doctype\\s+html[\\s\\S]*?(?:</html>|$)|<html[\\s>][\\s\\S]*?(?:</html>|$))")
+private val STRAY_FENCE_LINE_REGEX = Regex("(?m)^\\s*```+\\s*$")
+
+private fun looksLikeRawHtml(code: String): Boolean {
+    val head = code.trimStart().lowercase().take(240)
+    return head.startsWith("<!doctype html") || head.startsWith("<html") ||
+        (head.contains("<head") && head.contains("<body"))
+}
+
+private fun cleanPlainTextBlock(text: String): String =
+    text.replace(STRAY_FENCE_LINE_REGEX, "").trim()
+
+private fun appendTextWithHtmlExtraction(
+    rawSlice: String,
+    codeIndexStart: Int,
+    out: MutableList<MessageSegment>,
+): Int {
+    var codeIndex = codeIndexStart
+    var pos = 0
+    for (htmlMatch in RAW_HTML_SPLIT_REGEX.findAll(rawSlice)) {
+        val candidate = htmlMatch.value.replace(STRAY_FENCE_LINE_REGEX, "").trim()
+        if (candidate.length < 40) continue
+        if (htmlMatch.range.first > pos) {
+            val before = cleanPlainTextBlock(rawSlice.substring(pos, htmlMatch.range.first))
+            if (before.isNotEmpty()) out.add(MessageSegment.TextBlock(before))
+        }
+        out.add(
+            MessageSegment.CodeBlock(
+                ExtractedCodeBlock(
+                    language = "html",
+                    suggestedPath = if (codeIndex == 1) "index.html" else "page_$codeIndex.html",
+                    code = candidate,
+                )
+            )
+        )
+        codeIndex++
+        pos = htmlMatch.range.last + 1
+    }
+    if (pos < rawSlice.length) {
+        val remaining = cleanPlainTextBlock(rawSlice.substring(pos))
+        if (remaining.isNotEmpty()) out.add(MessageSegment.TextBlock(remaining))
+    }
+    return codeIndex
+}
 
 private fun splitMarkdownSegments(raw: String): List<MessageSegment> {
     val result = mutableListOf<MessageSegment>()
@@ -210,16 +255,18 @@ private fun splitMarkdownSegments(raw: String): List<MessageSegment> {
     var codeIndex = 1
     for (match in CODE_FENCE_SPLIT_REGEX.findAll(raw)) {
         if (match.range.first > lastIndex) {
-            val before = raw.substring(lastIndex, match.range.first).trim()
-            if (before.isNotEmpty()) {
-                result.add(MessageSegment.TextBlock(before))
-            }
+            codeIndex = appendTextWithHtmlExtraction(
+                rawSlice = raw.substring(lastIndex, match.range.first),
+                codeIndexStart = codeIndex,
+                out = result,
+            )
         }
-        val lang = match.groupValues[1].trim().lowercase().ifBlank { "text" }
+        val rawLang = match.groupValues[1].trim().lowercase().ifBlank { "text" }
         val code = match.groupValues[2].trimEnd()
+        val lang = if (rawLang == "text" && looksLikeRawHtml(code)) "html" else rawLang
         val ext = StarterCatalog.extensionForLanguage(lang)
         val suggested = StarterCatalog.extractCodeBlocks(match.value).firstOrNull()?.suggestedPath
-            ?: "src/snippet_$codeIndex.$ext"
+            ?: if (lang == "html") "index.html" else "src/snippet_$codeIndex.$ext"
         result.add(
             MessageSegment.CodeBlock(
                 ExtractedCodeBlock(
@@ -233,13 +280,38 @@ private fun splitMarkdownSegments(raw: String): List<MessageSegment> {
         lastIndex = match.range.last + 1
     }
     if (lastIndex < raw.length) {
-        val tail = raw.substring(lastIndex).trim()
-        if (tail.isNotEmpty()) {
-            result.add(MessageSegment.TextBlock(tail))
+        val tail = raw.substring(lastIndex)
+        val unclosed = UNCLOSED_FENCE_SPLIT_REGEX.find(tail)
+        if (unclosed != null) {
+            if (unclosed.range.first > 0) {
+                codeIndex = appendTextWithHtmlExtraction(
+                    rawSlice = tail.substring(0, unclosed.range.first),
+                    codeIndexStart = codeIndex,
+                    out = result,
+                )
+            }
+            val rawLang = unclosed.groupValues[1].trim().lowercase().ifBlank { "text" }
+            val code = unclosed.groupValues[2].replace(STRAY_FENCE_LINE_REGEX, "").trimEnd()
+            if (code.isNotBlank()) {
+                val lang = if (rawLang == "text" && looksLikeRawHtml(code)) "html" else rawLang
+                val ext = StarterCatalog.extensionForLanguage(lang)
+                result.add(
+                    MessageSegment.CodeBlock(
+                        ExtractedCodeBlock(
+                            language = lang,
+                            suggestedPath = if (lang == "html") "index.html" else "src/snippet_$codeIndex.$ext",
+                            code = code,
+                        )
+                    )
+                )
+            }
+        } else {
+            appendTextWithHtmlExtraction(rawSlice = tail, codeIndexStart = codeIndex, out = result)
         }
     }
     if (result.isEmpty() && raw.isNotBlank()) {
-        result.add(MessageSegment.TextBlock(raw))
+        val cleaned = cleanPlainTextBlock(raw)
+        if (cleaned.isNotEmpty()) result.add(MessageSegment.TextBlock(cleaned))
     }
     return result
 }

@@ -12,6 +12,7 @@ import com.example.core.ProjectIsolationConfig
 import com.example.core.ProjectIsolationStore
 import com.example.core.RepoAgentHelper
 import com.example.core.RepoWorkspaceTarget
+import com.example.core.StudioAgentEngine
 import com.example.core.StudioCatalogSync
 import com.example.data.model.ExtractedCodeBlock
 import com.example.data.model.GeminiModelSpec
@@ -88,6 +89,7 @@ class StudioViewModel(
     private var activeGenerationJob: Job? = null
     private var activeFilesJob: Job? = null
     private val gitHubRepository = GitHubRepository()
+    private val studioAgentEngine = StudioAgentEngine(geminiRepository, gitHubRepository)
     private var repoTargetProvider: (() -> RepoWorkspaceTarget?)? = null
     private var onApkBuildDispatched: (() -> Unit)? = null
 
@@ -213,7 +215,7 @@ class StudioViewModel(
     }
 
     fun updateMaxOutputTokens(value: Int) {
-        _buildState.update { it.copy(maxOutputTokens = value.coerceIn(256, 8192)) }
+        _buildState.update { it.copy(maxOutputTokens = value.coerceIn(256, 16384)) }
     }
 
     fun updateOutputMode(mode: OutputMode) {
@@ -655,8 +657,99 @@ class StudioViewModel(
             }
         }
 
-        val repoTarget = if (isBuildAppMode && state.repoModeEnabled) {
+        val connectedRepoTarget = if (canBuildFiles && state.repoModeEnabled && state.composerMode != StudioComposerMode.CHAT) {
             repoTargetProvider?.invoke()
+        } else null
+        val wantsStandaloneWebDemo = basePrompt.lowercase().let { p ->
+            ("single html" in p || "single-file" in p || "html page" in p || "landing page" in p) &&
+                !p.contains("repo") && !p.contains("commit") && !p.contains("push")
+        }
+        val useAutonomousAgent = connectedRepoTarget != null &&
+            !wantsStandaloneWebDemo &&
+            (state.composerMode == StudioComposerMode.AUTO || state.composerMode == StudioComposerMode.BUILD_APP) &&
+            detectAgentIntent(basePrompt, hasPriorContext = historyTurns.isNotEmpty())
+
+        if (useAutonomousAgent && connectedRepoTarget != null) {
+            activeGenerationJob = viewModelScope.launch {
+                _buildState.update {
+                    it.copy(buildStepLabel = "Agent scanning ${connectedRepoTarget.repo.name}…")
+                }
+                val startTime = System.currentTimeMillis()
+                val res = studioAgentEngine.execute(
+                    goal = promptText,
+                    recentHistory = historyTurns,
+                    repoTarget = connectedRepoTarget,
+                    modelSpec = state.selectedModel,
+                    thinkingOption = state.thinkingOption,
+                    autoCommit = state.autoCommitRepo,
+                    onStepUpdate = { steps, statusLabel ->
+                        _buildState.update { cur ->
+                            cur.copy(
+                                buildStepLabel = statusLabel,
+                                messages = cur.messages.map { msg ->
+                                    if (msg.id == modelBubbleId) {
+                                        msg.copy(agentSteps = steps, isStreaming = true)
+                                    } else msg
+                                },
+                            )
+                        }
+                    },
+                )
+                val latency = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+                res.onSuccess { agentOut ->
+                    if (agentOut.workflowTriggered) {
+                        onApkBuildDispatched?.invoke()
+                    }
+                    val snack = when {
+                        agentOut.workflowTriggered && agentOut.commitSha != null ->
+                            "Committed ${agentOut.commitSha.take(7)} & started APK build!"
+                        agentOut.commitSha != null ->
+                            "Committed ${agentOut.writtenFiles.size} file(s) to ${agentOut.repoFullName} (${agentOut.commitSha.take(7)})!"
+                        agentOut.workflowTriggered ->
+                            "APK build started on ${agentOut.repoFullName}!"
+                        agentOut.writtenFiles.isNotEmpty() ->
+                            "Staged ${agentOut.writtenFiles.size} file(s) — tap Commit below."
+                        else -> null
+                    }
+                    _buildState.update { cur ->
+                        cur.copy(
+                            isGenerating = false,
+                            buildStepLabel = null,
+                            statusSnackbar = snack ?: cur.statusSnackbar,
+                            messages = cur.messages.map { msg ->
+                                if (msg.id == modelBubbleId) {
+                                    msg.copy(
+                                        text = agentOut.summary,
+                                        modelId = state.selectedModel.modelId,
+                                        latencyMs = latency,
+                                        isStreaming = false,
+                                        isError = false,
+                                        agentSteps = agentOut.steps,
+                                        builtProjectName = connectedRepoTarget.repo.name,
+                                        repoFullName = agentOut.repoFullName,
+                                        repoBranch = agentOut.repoBranch,
+                                        repoCommitMessage = agentOut.commitMessage,
+                                        repoCommitSha = agentOut.commitSha,
+                                        repoCommitUrl = agentOut.commitUrl,
+                                        repoChanges = agentOut.fileChanges,
+                                        pendingRepoFiles = if (agentOut.commitSha == null) agentOut.writtenFiles else emptyList(),
+                                        repoWorkflowTriggered = agentOut.workflowTriggered,
+                                    )
+                                } else msg
+                            },
+                        )
+                    }
+                    autoSaveActiveSession()
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    markBubbleError(modelBubbleId, err.localizedMessage ?: "Agent run failed.")
+                }
+            }
+            return
+        }
+
+        val repoTarget = if (isBuildAppMode && state.repoModeEnabled) {
+            connectedRepoTarget
         } else null
 
         if (isBuildAppMode) {
@@ -677,7 +770,7 @@ class StudioViewModel(
             systemInstruction = effectiveSystemInstruction,
             temperature = state.temperature,
             topP = state.topP,
-            maxOutputTokens = if (isBuildAppMode) maxOf(state.maxOutputTokens, 6144) else state.maxOutputTokens,
+            maxOutputTokens = if (isBuildAppMode) maxOf(state.maxOutputTokens, 12288) else maxOf(state.maxOutputTokens, 8192),
             outputMode = state.outputMode,
             schemaFields = state.schemaFields,
             enableGoogleSearch = state.enableGoogleSearch,
@@ -835,6 +928,7 @@ class StudioViewModel(
                                                     groundingSources = event.groundingSources,
                                                     isStreaming = false,
                                                     isError = false,
+                                                    hitMaxTokens = event.hitMaxTokens,
                                                 )
                                             } else msg
                                         },
@@ -989,6 +1083,7 @@ class StudioViewModel(
                                                     groundingSources = event.groundingSources,
                                                     isStreaming = false,
                                                     isError = emptyErr,
+                                                    hitMaxTokens = event.hitMaxTokens,
                                                 )
                                             } else {
                                                 msg
@@ -1003,7 +1098,21 @@ class StudioViewModel(
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Generation timed out", e)
-                markBubbleError(modelBubbleId, "Generation timed out. Try Flash-Lite or shorten your prompt.")
+                if (accumulator.isNotEmpty()) {
+                    _buildState.update { cur ->
+                        cur.copy(
+                            isGenerating = false,
+                            buildStepLabel = null,
+                            messages = cur.messages.map { msg ->
+                                if (msg.id == modelBubbleId) {
+                                    msg.copy(text = accumulator.toString(), isStreaming = false, hitMaxTokens = true)
+                                } else msg
+                            },
+                        )
+                    }
+                } else {
+                    markBubbleError(modelBubbleId, "Generation timed out. Try Flash-Lite or shorten your prompt.")
+                }
             } catch (e: CancellationException) {
                 _buildState.update { cur ->
                     cur.copy(
@@ -1026,8 +1135,26 @@ class StudioViewModel(
                 Log.e(TAG, "Gemini generation error", e)
                 val rawMsg = e.localizedMessage ?: e.message ?: "Generation failed. Check connection and try again."
                 val lower = rawMsg.lowercase()
+                val isMaxTokens = "max_tokens" in lower || e.javaClass.simpleName.contains("ResponseStopped", ignoreCase = true)
+                if (isMaxTokens && accumulator.isNotEmpty()) {
+                    _buildState.update { cur ->
+                        cur.copy(
+                            isGenerating = false,
+                            buildStepLabel = null,
+                            messages = cur.messages.map { msg ->
+                                if (msg.id == modelBubbleId) {
+                                    msg.copy(text = accumulator.toString(), isStreaming = false, isError = false, hitMaxTokens = true)
+                                } else msg
+                            },
+                        )
+                    }
+                    autoSaveActiveSession()
+                    return@launch
+                }
                 val displayMsg = if ("app check" in lower || "app id" in lower || "attestation" in lower || "403" in lower) {
                     "$rawMsg\n\nThis phone's debug token isn't registered with Firebase App Check yet. Copy the token below, register it in Firebase Console → App Check → Apps → Manage debug tokens, then tap Retry."
+                } else if (isMaxTokens) {
+                    "Output exceeded length limit before finishing. Tap Retry or try asking for smaller steps."
                 } else {
                     rawMsg
                 }
@@ -1066,6 +1193,115 @@ class StudioViewModel(
             "scaffold", "create a game", "make a game", "build a game",
         )
         return strongPhrases.any { lower.contains(it) }
+    }
+
+    private fun detectAgentIntent(prompt: String, hasPriorContext: Boolean): Boolean {
+        val lower = prompt.trim().lowercase()
+        val actionPhrases = listOf(
+            "get the changes done", "do the changes", "make the changes", "apply the changes",
+            "apply changes", "apply this", "apply it", "do it", "ship it", "commit", "push",
+            "build apk", "build the apk", "trigger build", "release apk",
+            "edit the repo", "update the repo", "modify the repo", "check the repo",
+            "scan the repo", "inspect the repo", "fix the bug", "fix this bug", "fix it",
+            "list files", "read file", "update ", "refactor ", "implement ",
+        )
+        if (actionPhrases.any { lower.contains(it) }) return true
+        val hasFileRef = Regex("""\b[\w-]+\.(kt|kts|xml|tsx|jsx|ts|js|html|css|py|go|sql|json|yml|yaml|md)\b""").containsMatchIn(lower)
+        if (hasFileRef && (lower.contains("edit") || lower.contains("update") || lower.contains("fix") || lower.contains("change") || lower.contains("read"))) {
+            return true
+        }
+        return hasPriorContext && (lower == "go ahead" || lower == "proceed" || lower == "yes do it" || lower == "yes please" || lower == "done?")
+    }
+
+    fun continueTruncatedReply(bubbleId: String) {
+        val state = _buildState.value
+        if (state.isGenerating) return
+        val target = state.messages.firstOrNull { it.id == bubbleId } ?: return
+        if (target.text.isBlank()) return
+
+        val baseText = target.text
+        val tailAnchor = baseText.takeLast(600)
+        _buildState.update { cur ->
+            cur.copy(
+                isGenerating = true,
+                buildStepLabel = "Continuing response…",
+                messages = cur.messages.map { msg ->
+                    if (msg.id == bubbleId) msg.copy(isStreaming = true, hitMaxTokens = false) else msg
+                },
+            )
+        }
+
+        activeGenerationJob = viewModelScope.launch {
+            val extra = StringBuilder()
+            try {
+                val params = GenerationParams(
+                    modelSpec = state.selectedModel,
+                    thinkingOption = state.thinkingOption,
+                    systemInstruction = "Continue seamlessly from the exact point where your previous message stopped. Do NOT repeat text that was already written and do NOT add preamble.",
+                    temperature = state.temperature,
+                    topP = state.topP,
+                    maxOutputTokens = maxOf(state.maxOutputTokens, 12288),
+                    outputMode = OutputMode.TEXT,
+                )
+                val prompt = "Continue directly after this ending snippet (without repeating it):\n\n$tailAnchor"
+                geminiRepository.streamReply(
+                    history = emptyList(),
+                    promptText = prompt,
+                    attachedBitmaps = emptyList(),
+                    params = params,
+                ).collect { ev ->
+                    when (ev) {
+                        is StreamChunkEvent.Delta -> {
+                            extra.append(ev.text)
+                            val merged = baseText + extra.toString()
+                            _buildState.update { cur ->
+                                cur.copy(
+                                    messages = cur.messages.map { msg ->
+                                        if (msg.id == bubbleId) msg.copy(text = merged, isStreaming = true) else msg
+                                    },
+                                )
+                            }
+                        }
+                        is StreamChunkEvent.Done -> {
+                            val merged = baseText + ev.fullText
+                            _buildState.update { cur ->
+                                cur.copy(
+                                    isGenerating = false,
+                                    buildStepLabel = null,
+                                    messages = cur.messages.map { msg ->
+                                        if (msg.id == bubbleId) {
+                                            msg.copy(
+                                                text = merged,
+                                                isStreaming = false,
+                                                hitMaxTokens = ev.hitMaxTokens,
+                                                latencyMs = msg.latencyMs + ev.latencyMs,
+                                            )
+                                        } else msg
+                                    },
+                                )
+                            }
+                            autoSaveActiveSession()
+                        }
+                        is StreamChunkEvent.FallbackNotice -> Unit
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Continue reply failed", e)
+                val merged = baseText + extra.toString()
+                _buildState.update { cur ->
+                    cur.copy(
+                        isGenerating = false,
+                        buildStepLabel = null,
+                        statusSnackbar = "Couldn't continue: ${e.localizedMessage ?: "network error"}",
+                        messages = cur.messages.map { msg ->
+                            if (msg.id == bubbleId) msg.copy(text = merged, isStreaming = false, hitMaxTokens = true) else msg
+                        },
+                    )
+                }
+            }
+        }
     }
 
     private fun detectProjectStack(prompt: String, blocks: List<ExtractedCodeBlock>): ProjectStack {

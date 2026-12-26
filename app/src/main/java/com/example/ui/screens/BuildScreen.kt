@@ -108,8 +108,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.AgentStepStatus
+import com.example.core.AgentToolStep
 import com.example.core.ProjectIsolationConfig
 import com.example.core.StudioCodeExporter
+import com.example.ui.icons.outlined.ErrorOutline
 import com.example.core.ensureAppCheckDebugTokenGenerated
 import com.example.core.getFirebaseProjectId
 import com.example.core.getStoredAppCheckDebugToken
@@ -646,6 +649,7 @@ fun BuildScreen(
                             onPushBuiltProject = onPushBuiltProject,
                             onCommitBubble = { triggerBuild -> viewModel.commitBubbleToRepo(bubble.id, triggerBuild) },
                             onTriggerBuildApk = { viewModel.triggerApkBuildForBubble(bubble.id) },
+                            onContinue = { viewModel.continueTruncatedReply(bubble.id) },
                         )
                     }
                 }
@@ -1198,6 +1202,7 @@ private fun ChatBubbleCard(
     onPushBuiltProject: (projectId: String) -> Unit = {},
     onCommitBubble: (triggerBuildApk: Boolean) -> Unit = {},
     onTriggerBuildApk: () -> Unit = {},
+    onContinue: () -> Unit = {},
 ) {
     val isUser = bubble.role == "user"
     Column(
@@ -1269,8 +1274,13 @@ private fun ChatBubbleCard(
                     }
                 }
 
+                if (bubble.agentSteps.isNotEmpty()) {
+                    AgentStepTraceCard(steps = bubble.agentSteps)
+                    Spacer(Modifier.height(8.dp))
+                }
+
                 when {
-                    bubble.isStreaming && bubble.text.isBlank() -> {
+                    bubble.isStreaming && bubble.text.isBlank() && bubble.agentSteps.isEmpty() -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1286,6 +1296,9 @@ private fun ChatBubbleCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    bubble.isStreaming && bubble.text.isBlank() && bubble.agentSteps.isNotEmpty() -> {
+                        // Agent steps card above already shows live status clearly.
                     }
                     isUser -> {
                         Text(
@@ -1449,6 +1462,43 @@ private fun ChatBubbleCard(
                             onCopyCode = onCopyCode,
                             onSaveCode = onSaveCode,
                         )
+                        if (bubble.hitMaxTokens && !bubble.isStreaming) {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = AmberThink.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, AmberThink.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("max_tokens_continue_banner"),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = AmberThink,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "Paused at length limit — partial output saved.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = onContinue,
+                                        modifier = Modifier.testTag("continue_truncated_reply_button"),
+                                    ) {
+                                        Text("Continue", color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
                         if (bubble.groundingSources.isNotEmpty()) {
                             val uriHandler = LocalUriHandler.current
                             Spacer(Modifier.height(10.dp))
@@ -1640,6 +1690,78 @@ private fun ChatBubbleCard(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentStepTraceCard(steps: List<AgentToolStep>) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("agent_step_trace_card"),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "Studio Agent API · ${steps.size} step${if (steps.size == 1) "" else "s"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            for (step in steps) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    when (step.status) {
+                        AgentStepStatus.RUNNING -> CircularProgressIndicator(
+                            strokeWidth = 1.8.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        AgentStepStatus.DONE -> Icon(
+                            imageVector = Icons.Outlined.Verified,
+                            contentDescription = "Done",
+                            tint = EmeraldSync,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        AgentStepStatus.FAILED -> Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = "Failed",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    Text(
+                        text = step.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (step.status == AgentStepStatus.FAILED) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

@@ -241,20 +241,80 @@ object StarterCatalog {
     ) + expandedBlueprintsPart1() + expandedBlueprintsPart2()
 
     private val FENCE_REGEX = Regex("```([a-zA-Z0-9_+#.-]*)\\s*\\n([\\s\\S]*?)```")
+    private val UNCLOSED_FENCE_REGEX = Regex("```([a-zA-Z0-9_+#.-]*)\\s*\\n([\\s\\S]+)$")
+    private val RAW_HTML_DOC_REGEX = Regex("(?is)(<!doctype\\s+html[\\s\\S]*?(?:</html>|$)|<html[\\s>][\\s\\S]*?(?:</html>|$))")
+    private val ORPHAN_BACKTICKS_REGEX = Regex("(?m)^\\s*```+\\s*$")
 
     fun extractCodeBlocks(markdown: String): List<ExtractedCodeBlock> {
-        return FENCE_REGEX.findAll(markdown).mapIndexedNotNull { idx, match ->
+        val blocks = mutableListOf<ExtractedCodeBlock>()
+        val coveredRanges = mutableListOf<IntRange>()
+
+        for (match in FENCE_REGEX.findAll(markdown)) {
             val rawLang = match.groupValues[1].trim().lowercase().ifBlank { "text" }
             val code = match.groupValues[2].trimEnd()
-            if (code.isBlank()) return@mapIndexedNotNull null
-            val ext = extensionForLanguage(rawLang)
-            val guessedName = guessFilename(code, rawLang, idx + 1, ext)
-            ExtractedCodeBlock(
-                language = rawLang,
-                suggestedPath = guessedName,
-                code = code,
-            )
-        }.toList()
+            if (code.isNotBlank()) {
+                val ext = extensionForLanguage(rawLang)
+                val guessedName = guessFilename(code, rawLang, blocks.size + 1, ext)
+                blocks.add(
+                    ExtractedCodeBlock(
+                        language = if (rawLang == "text" && looksLikeHtml(code)) "html" else rawLang,
+                        suggestedPath = if (rawLang == "text" && looksLikeHtml(code)) "index.html" else guessedName,
+                        code = code,
+                    )
+                )
+            }
+            coveredRanges.add(match.range)
+        }
+
+        // Catch truncated/unclosed trailing code fence (e.g. during streaming or MAX_TOKENS)
+        val afterLastClosed = coveredRanges.lastOrNull()?.last?.plus(1) ?: 0
+        if (afterLastClosed < markdown.length) {
+            val tail = markdown.substring(afterLastClosed)
+            val unclosed = UNCLOSED_FENCE_REGEX.find(tail)
+            if (unclosed != null) {
+                val rawLang = unclosed.groupValues[1].trim().lowercase().ifBlank { "text" }
+                val code = unclosed.groupValues[2].replace(ORPHAN_BACKTICKS_REGEX, "").trimEnd()
+                if (code.length >= 20) {
+                    val effectiveLang = if (rawLang == "text" && looksLikeHtml(code)) "html" else rawLang
+                    val ext = extensionForLanguage(effectiveLang)
+                    val guessedName = if (effectiveLang == "html") "index.html" else guessFilename(code, effectiveLang, blocks.size + 1, ext)
+                    blocks.add(
+                        ExtractedCodeBlock(
+                            language = effectiveLang,
+                            suggestedPath = guessedName,
+                            code = code,
+                        )
+                    )
+                    val absStart = afterLastClosed + unclosed.range.first
+                    coveredRanges.add(absStart..(afterLastClosed + unclosed.range.last))
+                }
+            }
+        }
+
+        // Catch standalone HTML documents accidentally dumped outside markdown fences
+        if (blocks.isEmpty()) {
+            for (match in RAW_HTML_DOC_REGEX.findAll(markdown)) {
+                val overlaps = coveredRanges.any { it.first <= match.range.last && match.range.first <= it.last }
+                if (overlaps) continue
+                val code = match.value.replace(ORPHAN_BACKTICKS_REGEX, "").trim()
+                if (code.length >= 40) {
+                    blocks.add(
+                        ExtractedCodeBlock(
+                            language = "html",
+                            suggestedPath = guessFilename(code, "html", blocks.size + 1, "html"),
+                            code = code,
+                        )
+                    )
+                }
+            }
+        }
+        return blocks
+    }
+
+    private fun looksLikeHtml(code: String): Boolean {
+        val sample = code.trimStart().lowercase().take(240)
+        return sample.startsWith("<!doctype html") || sample.startsWith("<html") ||
+            (sample.contains("<head") && sample.contains("<body"))
     }
 
     fun extensionForLanguage(lang: String): String = when (lang.lowercase()) {

@@ -47,8 +47,8 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.max
 
 private const val TAG = "GeminiRepository"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 40_000L
+private const val FALLBACK_TIMEOUT_MS = 50_000L
 private const val IMAGE_GEN_TIMEOUT_MS = 60_000L
 private const val MAX_IMAGE_DIMENSION = 1280
 
@@ -72,7 +72,7 @@ data class GenerationParams(
     val systemInstruction: String = "",
     val temperature: Float = 0.7f,
     val topP: Float = 0.95f,
-    val maxOutputTokens: Int = 4096,
+    val maxOutputTokens: Int = 8192,
     val outputMode: OutputMode = OutputMode.TEXT,
     val schemaFields: List<JsonSchemaField> = emptyList(),
     val enableGoogleSearch: Boolean = false,
@@ -101,6 +101,7 @@ sealed interface StreamChunkEvent {
         val latencyMs: Long,
         val groundingSources: List<GroundingSource> = emptyList(),
         val totalTokens: Int? = null,
+        val hitMaxTokens: Boolean = false,
     ) : StreamChunkEvent
 }
 
@@ -190,9 +191,9 @@ class GeminiRepository {
                     null
                 }
                 val effectiveMaxTokens = if (params.outputMode == OutputMode.JSON) {
-                    params.maxOutputTokens.coerceAtLeast(4096)
+                    params.maxOutputTokens.coerceIn(4096, 16384)
                 } else {
-                    params.maxOutputTokens.coerceIn(256, 8192)
+                    params.maxOutputTokens.coerceIn(256, 16384)
                 }
                 val toolsList = buildTools(params)
                 Firebase.ai.generativeModel(
@@ -253,6 +254,13 @@ class GeminiRepository {
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
         return false
+    }
+
+    private fun isMaxTokensStop(e: Exception): Boolean {
+        val simpleName = e.javaClass.simpleName
+        val msg = e.message.orEmpty()
+        return simpleName.contains("ResponseStopped", ignoreCase = true) ||
+            msg.contains("MAX_TOKENS", ignoreCase = true)
     }
 
     suspend fun generateImage(
@@ -335,6 +343,7 @@ class GeminiRepository {
 
         val collectedSources = linkedMapOf<String, GroundingSource>()
         var lastTotalTokens: Int? = null
+        var hitMaxTokens = false
 
         suspend fun runAttempt(
             spec: GeminiModelSpec,
@@ -343,46 +352,60 @@ class GeminiRepository {
         ): String {
             val model = getOrCreateModel(spec, thinking, params)
             val buffer = StringBuilder()
-            withTimeout(timeoutMs) {
-                val stream = if (historyContents.isEmpty()) {
-                    model.generateContentStream(userContent)
-                } else {
-                    model.startChat(history = historyContents).sendMessageStream(userContent)
-                }
-                stream.collect { chunk ->
-                    chunk.usageMetadata?.totalTokenCount?.let { total ->
-                        if (total > 0) lastTotalTokens = total
+            try {
+                withTimeout(timeoutMs) {
+                    val stream = if (historyContents.isEmpty()) {
+                        model.generateContentStream(userContent)
+                    } else {
+                        model.startChat(history = historyContents).sendMessageStream(userContent)
                     }
-                    val cand = chunk.candidates.firstOrNull()
-                    cand?.groundingMetadata?.groundingChunks?.forEach { gc ->
-                        val web = gc.web
-                        val uri = web?.uri.orEmpty()
-                        if (uri.isNotBlank()) {
-                            collectedSources[uri] = GroundingSource(
-                                title = web?.title.orEmpty().ifBlank { web?.domain.orEmpty() },
-                                uri = uri,
-                                domain = web?.domain.orEmpty(),
-                            )
+                    stream.collect { chunk ->
+                        chunk.usageMetadata?.totalTokenCount?.let { total ->
+                            if (total > 0) lastTotalTokens = total
+                        }
+                        val cand = chunk.candidates.firstOrNull()
+                        if (cand?.finishReason?.name?.uppercase()?.contains("MAX_TOKENS") == true) {
+                            hitMaxTokens = true
+                        }
+                        cand?.groundingMetadata?.groundingChunks?.forEach { gc ->
+                            val web = gc.web
+                            val uri = web?.uri.orEmpty()
+                            if (uri.isNotBlank()) {
+                                collectedSources[uri] = GroundingSource(
+                                    title = web?.title.orEmpty().ifBlank { web?.domain.orEmpty() },
+                                    uri = uri,
+                                    domain = web?.domain.orEmpty(),
+                                )
+                            }
+                        }
+                        val delta = if (params.enableCodeExecution) {
+                            extractChunkText(cand?.content?.parts).ifEmpty { chunk.text.orEmpty() }
+                        } else {
+                            chunk.text.orEmpty()
+                        }
+                        if (delta.isNotEmpty()) {
+                            buffer.append(delta)
+                            emit(StreamChunkEvent.Delta(text = delta, activeModelId = spec.modelId))
                         }
                     }
-                    val delta = if (params.enableCodeExecution) {
-                        extractChunkText(cand?.content?.parts).ifEmpty { chunk.text.orEmpty() }
-                    } else {
-                        chunk.text.orEmpty()
-                    }
-                    if (delta.isNotEmpty()) {
-                        buffer.append(delta)
-                        emit(StreamChunkEvent.Delta(text = delta, activeModelId = spec.modelId))
-                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isMaxTokensStop(e) && buffer.isNotEmpty()) {
+                    Log.w(TAG, "Stream stopped at MAX_TOKENS on ${spec.modelId}; preserving ${buffer.length} chars")
+                    hitMaxTokens = true
+                    return buffer.toString()
+                }
+                throw e
             }
             return buffer.toString()
         }
 
         var primaryTextProduced = false
+        val primaryBuffer = StringBuilder()
         val (fullText, usedModelId) = try {
             val model = getOrCreateModel(primarySpec, params.thinkingOption, params)
-            val buffer = StringBuilder()
             withTimeout(PRIMARY_TIMEOUT_MS) {
                 val stream = if (historyContents.isEmpty()) {
                     model.generateContentStream(userContent)
@@ -394,6 +417,9 @@ class GeminiRepository {
                         if (total > 0) lastTotalTokens = total
                     }
                     val cand = chunk.candidates.firstOrNull()
+                    if (cand?.finishReason?.name?.uppercase()?.contains("MAX_TOKENS") == true) {
+                        hitMaxTokens = true
+                    }
                     cand?.groundingMetadata?.groundingChunks?.forEach { gc ->
                         val web = gc.web
                         val uri = web?.uri.orEmpty()
@@ -412,28 +438,39 @@ class GeminiRepository {
                     }
                     if (delta.isNotEmpty()) {
                         primaryTextProduced = true
-                        buffer.append(delta)
+                        primaryBuffer.append(delta)
                         emit(StreamChunkEvent.Delta(text = delta, activeModelId = primarySpec.modelId))
                     }
                 }
             }
-            buffer.toString() to primarySpec.modelId
+            primaryBuffer.toString() to primarySpec.modelId
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            if (!canFallback || primaryTextProduced) throw e
-            Log.w(TAG, "Primary ${primarySpec.modelId} timed out; falling back to ${fallbackSpec.modelId}", e)
-            emit(StreamChunkEvent.FallbackNotice(primarySpec.modelId, fallbackSpec.modelId))
-            runAttempt(fallbackSpec, ThinkingOption.MINIMAL, FALLBACK_TIMEOUT_MS) to fallbackSpec.modelId
+            if (primaryTextProduced && primaryBuffer.isNotEmpty()) {
+                Log.w(TAG, "Primary ${primarySpec.modelId} timed out mid-stream; preserving partial text")
+                hitMaxTokens = true
+                primaryBuffer.toString() to primarySpec.modelId
+            } else {
+                if (!canFallback) throw e
+                Log.w(TAG, "Primary ${primarySpec.modelId} timed out; falling back to ${fallbackSpec.modelId}", e)
+                emit(StreamChunkEvent.FallbackNotice(primarySpec.modelId, fallbackSpec.modelId))
+                runAttempt(fallbackSpec, ThinkingOption.MINIMAL, FALLBACK_TIMEOUT_MS) to fallbackSpec.modelId
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!canFallback || primaryTextProduced || !isTransientAiFailure(e)) {
+            if (isMaxTokensStop(e) && primaryBuffer.isNotEmpty()) {
+                Log.w(TAG, "Primary ${primarySpec.modelId} stopped at MAX_TOKENS; preserving ${primaryBuffer.length} chars")
+                hitMaxTokens = true
+                primaryBuffer.toString() to primarySpec.modelId
+            } else if (!canFallback || primaryTextProduced || !isTransientAiFailure(e)) {
                 Log.e(TAG, "Gemini call failed (no fallback)", e)
                 throw e
+            } else {
+                Log.w(TAG, "Primary ${primarySpec.modelId} transient error; falling back to ${fallbackSpec.modelId}", e)
+                emit(StreamChunkEvent.FallbackNotice(primarySpec.modelId, fallbackSpec.modelId))
+                runAttempt(fallbackSpec, ThinkingOption.MINIMAL, FALLBACK_TIMEOUT_MS) to fallbackSpec.modelId
             }
-            Log.w(TAG, "Primary ${primarySpec.modelId} transient error; falling back to ${fallbackSpec.modelId}", e)
-            emit(StreamChunkEvent.FallbackNotice(primarySpec.modelId, fallbackSpec.modelId))
-            runAttempt(fallbackSpec, ThinkingOption.MINIMAL, FALLBACK_TIMEOUT_MS) to fallbackSpec.modelId
         }
 
         val latencyMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
@@ -444,8 +481,80 @@ class GeminiRepository {
                 latencyMs = latencyMs,
                 groundingSources = collectedSources.values.toList(),
                 totalTokens = lastTotalTokens,
+                hitMaxTokens = hitMaxTokens,
             )
         )
+    }
+
+    /**
+     * Structured JSON step call used by StudioAgentEngine (our on-device tool-calling Agent API).
+     * Uses Firebase AI Logic streaming + automatic fallback to Flash-Lite on transient errors.
+     */
+    suspend fun callAgentJson(
+        modelSpec: GeminiModelSpec,
+        systemInstruction: String,
+        promptText: String,
+        schema: Schema,
+        thinkingOption: ThinkingOption = modelSpec.defaultThinkingLevel,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        fun buildAgentModel(spec: GeminiModelSpec, thinking: ThinkingOption): GenerativeModel {
+            val safeThinking = if (thinking in spec.supportedThinkingLevels) thinking else spec.defaultThinkingLevel
+            return Firebase.ai.generativeModel(
+                modelName = spec.modelId,
+                generationConfig = generationConfig {
+                    temperature = 0.25f
+                    maxOutputTokens = 8192
+                    responseMimeType = "application/json"
+                    responseSchema = schema
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = safeThinking.sdkLevel
+                    }
+                },
+                systemInstruction = content { text(systemInstruction.trim()) },
+            )
+        }
+
+        suspend fun execute(spec: GeminiModelSpec, thinking: ThinkingOption, timeoutMs: Long): String {
+            val model = buildAgentModel(spec, thinking)
+            val buffer = StringBuilder()
+            withTimeout(timeoutMs) {
+                model.generateContentStream(promptText).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) buffer.append(delta)
+                }
+            }
+            return buffer.toString().trim()
+        }
+
+        val fallbackSpec = GeminiModelSpec.FLASH_LITE
+        val canFallback = modelSpec.modelId != fallbackSpec.modelId && !modelSpec.isImageModel
+        try {
+            val primarySpec = if (modelSpec.isImageModel) GeminiModelSpec.HYDROGEN else modelSpec
+            val raw = try {
+                execute(primarySpec, thinkingOption, PRIMARY_TIMEOUT_MS)
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (!canFallback) throw e
+                Log.w(TAG, "Agent step timed out on ${primarySpec.modelId}; falling back to ${fallbackSpec.modelId}", e)
+                execute(fallbackSpec, ThinkingOption.MINIMAL, FALLBACK_TIMEOUT_MS)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!canFallback || !isTransientAiFailure(e)) throw e
+                Log.w(TAG, "Agent step transient error on ${primarySpec.modelId}; falling back to ${fallbackSpec.modelId}", e)
+                execute(fallbackSpec, ThinkingOption.MINIMAL, FALLBACK_TIMEOUT_MS)
+            }
+            if (raw.isBlank()) {
+                Result.failure(IllegalStateException("Agent model returned an empty JSON step."))
+            } else {
+                Result.success(raw)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Agent JSON step failed", e)
+            Result.failure(e)
+        }
     }
 
     suspend fun enhancePrompt(rawDraft: String): Result<String> = withContext(Dispatchers.IO) {

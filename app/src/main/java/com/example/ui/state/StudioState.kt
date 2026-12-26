@@ -2,6 +2,7 @@ package com.example.ui.state
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.example.core.AgentToolStep
 import com.example.core.RepoFileChangeSummary
 import com.example.core.WebCatalogSyncState
 import com.example.data.model.ActionsSecretSummary
@@ -72,6 +73,8 @@ data class ChatBubbleItem(
     val pendingRepoFiles: List<ProjectFile> = emptyList(),
     val repoWorkflowTriggered: Boolean = false,
     val isCommittingRepo: Boolean = false,
+    val hitMaxTokens: Boolean = false,
+    val agentSteps: List<AgentToolStep> = emptyList(),
 )
 
 data class CoachSuggestion(
@@ -108,7 +111,7 @@ data class BuildUiState(
     val systemInstruction: String = "",
     val temperature: Float = 0.7f,
     val topP: Float = 0.95f,
-    val maxOutputTokens: Int = 4096,
+    val maxOutputTokens: Int = 8192,
     val outputMode: OutputMode = OutputMode.TEXT,
     val enableGoogleSearch: Boolean = false,
     val enableUrlContext: Boolean = false,
