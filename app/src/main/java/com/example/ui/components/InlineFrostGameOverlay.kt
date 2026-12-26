@@ -48,6 +48,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.icons.outlined.OpenInNew
 import com.example.ui.icons.outlined.Stop
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -74,6 +75,7 @@ fun InlineFrostGameComposer(
     elapsedSeconds: Int,
     onDismiss: () -> Unit,
     onStopGeneration: () -> Unit,
+    onExpandFullGame: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var playerX by remember { mutableFloatStateOf(0.5f) }
@@ -315,23 +317,43 @@ fun InlineFrostGameComposer(
                 }
             }
 
-            // Dismiss back to text composer (top-right circular X)
-            IconButton(
-                onClick = onDismiss,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = Color.White.copy(alpha = 0.88f),
-                    contentColor = Color(0xFF0F172A),
-                ),
+            // Top-right Expand to Full-Screen Arcade & Dismiss buttons
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = 6.dp, top = 2.dp)
-                    .testTag("dismiss_inline_frost_game_button"),
+                    .padding(end = 4.dp, top = 2.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "Hide frost game",
-                    modifier = Modifier.size(16.dp),
-                )
+                if (onExpandFullGame != null) {
+                    IconButton(
+                        onClick = onExpandFullGame,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = Color(0xFF0F172A).copy(alpha = 0.85f),
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier.testTag("expand_inline_game_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.OpenInNew,
+                            contentDescription = "Open full-size arcade",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = Color.White.copy(alpha = 0.88f),
+                        contentColor = Color(0xFF0F172A),
+                    ),
+                    modifier = Modifier.testTag("dismiss_inline_frost_game_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Hide frost game",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
 
             // Live circular Stop generation button (bottom-right, just like the screenshot!)

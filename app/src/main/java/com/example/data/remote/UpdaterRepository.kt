@@ -1,11 +1,15 @@
 package com.example.data.remote
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubReleaseAsset
 import com.example.data.model.GitHubWorkflowRun
@@ -27,7 +31,9 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -201,6 +207,12 @@ class UpdaterRepository {
                 }
             }
         }
+
+        verifyApkForInstall(context, targetFile, expectedSize = asset.size).getOrElse { err ->
+            targetFile.delete()
+            throw err
+        }
+
         emit(DownloadProgress.Complete(targetFile))
     }.flowOn(Dispatchers.IO)
 
@@ -222,7 +234,82 @@ class UpdaterRepository {
         }
     }
 
+    fun verifyApkForInstall(
+        context: Context,
+        apkFile: File,
+        expectedSize: Long = -1L,
+    ): Result<Unit> {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            return Result.failure(IllegalStateException("Downloaded APK file is empty or missing. Please download again."))
+        }
+        if (expectedSize > 0L && apkFile.length() != expectedSize) {
+            return Result.failure(
+                IllegalStateException(
+                    "Incomplete APK download (${apkFile.length()} of $expectedSize bytes). Check your connection and retry."
+                )
+            )
+        }
+        val magic = ByteArray(4)
+        val readMagic = runCatching {
+            FileInputStream(apkFile).use { it.read(magic) }
+        }.getOrDefault(0)
+        val isZipHeader = readMagic == 4 &&
+            magic[0] == 0x50.toByte() &&
+            magic[1] == 0x4B.toByte() &&
+            magic[2] == 0x03.toByte() &&
+            magic[3] == 0x04.toByte()
+        if (!isZipHeader) {
+            return Result.failure(
+                IllegalStateException("Downloaded file is not a valid APK package (may be an HTML error or expired link). Re-download or check your GitHub token.")
+            )
+        }
+
+        val pm = context.packageManager
+        val archiveInfo = getArchivePackageInfo(pm, apkFile.absolutePath)
+            ?: return Result.failure(
+                IllegalStateException("Android couldn't parse this APK (corrupt archive or incompatible manifest). Rebuild and try again.")
+            )
+
+        if (archiveInfo.packageName != context.packageName) {
+            return Result.failure(
+                IllegalStateException(
+                    "Package ID mismatch: APK is '${archiveInfo.packageName}', installed app is '${context.packageName}'."
+                )
+            )
+        }
+
+        val installedInfo = getInstalledPackageInfo(pm, context.packageName)
+        if (installedInfo != null) {
+            val archiveVersion = PackageInfoCompat.getLongVersionCode(archiveInfo)
+            val installedVersion = PackageInfoCompat.getLongVersionCode(installedInfo)
+            if (archiveVersion < installedVersion) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Version downgrade blocked: APK is build #$archiveVersion, installed app is #$installedVersion. Uninstall the current app first to install this build."
+                    )
+                )
+            }
+
+            val archiveCerts = extractSigningCertSha256(archiveInfo)
+            val installedCerts = extractSigningCertSha256(installedInfo)
+            if (archiveCerts.isNotEmpty() && installedCerts.isNotEmpty() && archiveCerts.intersect(installedCerts).isEmpty()) {
+                val archiveShort = archiveCerts.first().take(12).uppercase()
+                val installedShort = installedCerts.first().take(12).uppercase()
+                return Result.failure(
+                    IllegalStateException(
+                        "Signing key mismatch ($archiveShort vs $installedShort). Uninstall the existing app once to install this APK, and sync DEBUG_KEYSTORE_BASE64 in GitHub Secrets for future updates."
+                    )
+                )
+            }
+        }
+
+        return Result.success(Unit)
+    }
+
     fun launchApkInstaller(context: Context, apkFile: File): Result<Unit> {
+        verifyApkForInstall(context, apkFile).onFailure { err ->
+            return Result.failure(err)
+        }
         return try {
             val uri = FileProvider.getUriForFile(
                 context,
@@ -231,13 +318,72 @@ class UpdaterRepository {
             )
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("Studio Mobile Update", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) == null) {
+                return Result.failure(IllegalStateException("No system package installer found on this device."))
             }
             context.startActivity(intent)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(IllegalStateException(e.localizedMessage ?: "Could not launch installer.", e))
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getArchivePackageInfo(pm: PackageManager, apkPath: String): PackageInfo? {
+        return runCatching {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                    pm.getPackageArchiveInfo(
+                        apkPath,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                    )
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
+                    pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+                else ->
+                    pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getInstalledPackageInfo(pm: PackageManager, packageName: String): PackageInfo? {
+        return runCatching {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                    pm.getPackageInfo(
+                        packageName,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                    )
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
+                    pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                else ->
+                    pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSigningCertSha256(pkgInfo: PackageInfo): Set<String> {
+        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pkgInfo.signingInfo
+            if (info != null) {
+                if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+            } else {
+                pkgInfo.signatures
+            }
+        } else {
+            pkgInfo.signatures
+        } ?: return emptySet()
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        return rawSignatures.mapNotNull { sig ->
+            runCatching {
+                digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }.getOrNull()
+        }.toSet()
     }
 }

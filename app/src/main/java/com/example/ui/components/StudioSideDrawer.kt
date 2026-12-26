@@ -47,6 +47,7 @@ import com.example.ui.icons.outlined.Image
 import com.example.ui.icons.outlined.Key
 import com.example.ui.icons.outlined.LibraryBooks
 import com.example.ui.icons.outlined.NewReleases
+import com.example.ui.icons.outlined.RocketLaunch
 import com.example.ui.icons.outlined.Storage
 import com.example.ui.icons.outlined.Visibility
 import com.example.ui.icons.outlined.Widgets
@@ -75,6 +76,7 @@ fun StudioSideDrawerContent(
     onOpenUpdates: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenArcade: () -> Unit = {},
 ) {
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
@@ -225,6 +227,13 @@ fun StudioSideDrawerContent(
                     selected = activeRouteKey == "preview",
                     onClick = { onClose(); onOpenPreview() },
                     testTag = "drawer_preview",
+                )
+                DrawerItemRow(
+                    icon = Icons.Outlined.RocketLaunch,
+                    label = "Arcade (12 Games)",
+                    selected = false,
+                    onClick = { onClose(); onOpenArcade() },
+                    testTag = "drawer_arcade",
                 )
             }
 

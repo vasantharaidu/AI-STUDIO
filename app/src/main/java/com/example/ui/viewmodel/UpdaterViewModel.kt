@@ -321,8 +321,12 @@ class UpdaterViewModel(
         }
         updaterRepository.launchApkInstaller(context, file)
             .onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not open package installer."
                 _uiState.update {
-                    it.copy(actionBanner = err.localizedMessage ?: "Could not open package installer.")
+                    it.copy(
+                        status = UpdaterStatus.Error(msg),
+                        actionBanner = msg,
+                    )
                 }
             }
     }

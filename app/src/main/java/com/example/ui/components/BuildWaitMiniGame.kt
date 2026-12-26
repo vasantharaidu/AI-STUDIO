@@ -1,22 +1,34 @@
 package com.example.ui.components
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,48 +36,61 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.ui.components.arcade.ArcadeCategory
+import com.example.ui.components.arcade.ArcadeGame
+import com.example.ui.components.arcade.ArcadeHudState
+import com.example.ui.components.arcade.BunkerDefenseGame
+import com.example.ui.components.arcade.CyberCorridorFpsGame
+import com.example.ui.components.arcade.CyberRunner3DGame
+import com.example.ui.components.arcade.FpvDroneTrenchGame
+import com.example.ui.components.arcade.GravitySlingshotGame
+import com.example.ui.components.arcade.GunshipStrikeGame
+import com.example.ui.components.arcade.HorizonDogfightGame
+import com.example.ui.components.arcade.NeonBossRushGame
+import com.example.ui.components.arcade.SniperRooftopGame
+import com.example.ui.components.arcade.StarfighterCockpitGame
+import com.example.ui.components.arcade.TankRicochetGame
+import com.example.ui.components.arcade.TwinStickArenaGame
+import com.example.ui.icons.outlined.RocketLaunch
 import com.example.ui.icons.outlined.Stop
+import com.example.ui.icons.outlined.Widgets
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.CyanSpark
 import com.example.ui.theme.EmeraldSync
+import com.example.ui.theme.IndigoPrism
 import com.example.ui.theme.RoseError
-import kotlin.math.abs
-import kotlin.random.Random
 
 data class BuildGameStatus(
     val isRunning: Boolean,
@@ -75,48 +100,46 @@ data class BuildGameStatus(
     val isError: Boolean = false,
 )
 
-private data class GameItem(
-    val id: Long,
-    var xNorm: Float, // 0..1
-    var yNorm: Float, // 0..1
-    val speed: Float,
-    val isSpark: Boolean, // true = catch for points, false = dodge bug
-)
-
 private const val GAME_PREFS = "studio_mini_game"
-private const val KEY_BEST_SCORE = "orb_dodge_best"
+private const val KEY_LAST_GAME = "last_selected_arcade_game"
 
 /**
- * Ultra-lightweight 60fps Canvas mini-game ("Orb Dodge") designed for users to play
- * while AI generation or CI APK builds run. Shows the live build notification banner
- * and automatically PLAYS when the build runs and PAUSES when the build stops.
+ * Full-screen immersive 12-game Tactical Arcade with pinned Live App Build Notification,
+ * auto-play/pause sync on build status changes, and per-game saved high scores.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BuildWaitMiniGameSheet(
     buildStatus: BuildGameStatus,
     onDismiss: () -> Unit,
+    initialGame: ArcadeGame? = null,
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val prefs = remember(context) {
         context.applicationContext.getSharedPreferences(GAME_PREFS, Context.MODE_PRIVATE)
     }
 
-    var bestScore by remember { mutableIntStateOf(prefs.getInt(KEY_BEST_SCORE, 0)) }
-    var score by remember { mutableIntStateOf(0) }
-    var shields by remember { mutableIntStateOf(3) }
-    var playerX by remember { mutableFloatStateOf(0.5f) }
-    var isGameOver by remember { mutableStateOf(false) }
+    var selectedGame by remember {
+        val savedId = prefs.getString(KEY_LAST_GAME, ArcadeGame.CYBER_FPS.id)
+        val start = initialGame ?: ArcadeGame.entries.firstOrNull { it.id == savedId } ?: ArcadeGame.CYBER_FPS
+        mutableStateOf(start)
+    }
+    var showCatalog by remember { mutableStateOf(false) }
+    var catalogFilter by remember { mutableStateOf<ArcadeCategory?>(null) }
+    var resetSignal by remember { mutableIntStateOf(0) }
+    var hud by remember { mutableStateOf(ArcadeHudState()) }
+
+    val bestScores = remember {
+        mutableStateMapOf<String, Int>().apply {
+            ArcadeGame.entries.forEach { game ->
+                put(game.id, prefs.getInt("best_${game.id}", 0))
+            }
+        }
+    }
+
     var userPaused by remember { mutableStateOf(false) }
     var wasRunning by remember { mutableStateOf(buildStatus.isRunning) }
     var autoPauseReason by remember { mutableStateOf<String?>(null) }
-    var frameTick by remember { mutableLongStateOf(0L) }
 
-    val items = remember { mutableStateListOf<GameItem>() }
-    var nextId by remember { mutableLongStateOf(1L) }
-
-    // Sync game PLAY / PAUSE strictly with live build start/stop transitions
     LaunchedEffect(buildStatus.isRunning) {
         if (wasRunning && !buildStatus.isRunning) {
             userPaused = true
@@ -132,163 +155,137 @@ fun BuildWaitMiniGameSheet(
         wasRunning = buildStatus.isRunning
     }
 
-    val isPlaying = !isGameOver && !userPaused
-
-    fun restartGame() {
-        items.clear()
-        score = 0
-        shields = 3
-        playerX = 0.5f
-        isGameOver = false
+    fun selectGame(game: ArcadeGame) {
+        selectedGame = game
+        prefs.edit().putString(KEY_LAST_GAME, game.id).apply()
+        hud = ArcadeHudState()
+        resetSignal++
         userPaused = false
         autoPauseReason = null
+        showCatalog = false
     }
 
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
-        var lastNs = 0L
-        var spawnAccum = 0f
-        while (true) {
-            withFrameNanos { nowNs ->
-                if (lastNs == 0L) {
-                    lastNs = nowNs
-                    return@withFrameNanos
-                }
-                val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                lastNs = nowNs
-
-                val diff = 1f + (score / 120f).coerceAtMost(1.8f)
-                spawnAccum += dt * diff
-                if (spawnAccum >= 0.58f) {
-                    spawnAccum = 0f
-                    val isSpark = Random.nextFloat() < 0.44f
-                    items.add(
-                        GameItem(
-                            id = nextId++,
-                            xNorm = 0.08f + Random.nextFloat() * 0.84f,
-                            yNorm = -0.05f,
-                            speed = (if (isSpark) 0.40f else 0.48f) * diff,
-                            isSpark = isSpark,
-                        )
-                    )
-                }
-
-                val iter = items.iterator()
-                while (iter.hasNext()) {
-                    val item = iter.next()
-                    item.yNorm += item.speed * dt
-                    val hitPlayer = item.yNorm in 0.80f..0.93f && abs(item.xNorm - playerX) < 0.11f
-                    if (hitPlayer) {
-                        iter.remove()
-                        if (item.isSpark) {
-                            score += 10
-                            if (score > bestScore) {
-                                bestScore = score
-                                prefs.edit().putInt(KEY_BEST_SCORE, bestScore).apply()
-                            }
-                        } else {
-                            shields -= 1
-                            if (shields <= 0) {
-                                isGameOver = true
-                            }
-                        }
-                    } else if (item.yNorm > 1.08f) {
-                        iter.remove()
-                    }
-                }
-                frameTick++
-            }
+    fun handleHudUpdate(newHud: ArcadeHudState) {
+        hud = newHud
+        val currentBest = bestScores[selectedGame.id] ?: 0
+        if (newHud.score > currentBest) {
+            bestScores[selectedGame.id] = newHud.score
+            prefs.edit().putInt("best_${selectedGame.id}", newHud.score).apply()
         }
     }
 
+    val isPlaying = !hud.isGameOver && !userPaused && !showCatalog
     val statusTint = when {
         buildStatus.isError -> RoseError
         buildStatus.isRunning -> CyanSpark
         else -> EmeraldSync
     }
 
-    ModalBottomSheet(
+    val pulseTransition = rememberInfiniteTransition(label = "build_notif_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        label = "pulse_alpha",
+    )
+
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 26.dp),
+                .fillMaxSize()
+                .background(Color(0xFF060A14))
+                .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-            // Header
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Orb Dodge", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Catch cyan Sparks · Dodge red Bugs",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        userPaused = !userPaused
-                        autoPauseReason = null
-                    },
-                    enabled = !isGameOver,
-                    modifier = Modifier.testTag("game_play_pause_button"),
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause game" else "Resume game",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("game_close_button"),
-                ) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Close mini-game")
-                }
-            }
-
-            // Live Build Notification Banner
+            // 1. Live App Build Notification Banner + Top Controls (always visible!)
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = statusTint.copy(alpha = 0.13f),
+                color = Color(0xFF0B1120),
                 border = BorderStroke(1.dp, statusTint.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("game_build_notification_banner"),
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
+                                .alpha(if (buildStatus.isRunning) pulseAlpha else 1f)
                                 .background(statusTint),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = buildStatus.title,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = if (buildStatus.isRunning) "RUNNING" else if (buildStatus.isError) "STOPPED" else "DONE",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = statusTint,
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = buildStatus.title,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = statusTint.copy(alpha = 0.18f),
+                                ) {
+                                    Text(
+                                        text = if (buildStatus.isRunning) "RUNNING" else if (buildStatus.isError) "STOPPED" else "DONE",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = statusTint,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = buildStatus.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF94A3B8),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { showCatalog = !showCatalog },
+                            modifier = Modifier.testTag("arcade_catalog_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Widgets,
+                                contentDescription = "All 12 games",
+                                tint = if (showCatalog) CyanSpark else Color.White,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                userPaused = !userPaused
+                                autoPauseReason = null
+                            },
+                            enabled = !hud.isGameOver && !showCatalog,
+                            modifier = Modifier.testTag("game_play_pause_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause game" else "Resume game",
+                                tint = CyanSpark,
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("game_close_button"),
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Close arcade", tint = Color.White)
+                        }
                     }
-                    Text(
-                        text = buildStatus.detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+
                     if (buildStatus.isRunning) {
                         val prog = buildStatus.progress
                         if (prog != null && prog > 0f) {
@@ -298,7 +295,8 @@ fun BuildWaitMiniGameSheet(
                                 trackColor = statusTint.copy(alpha = 0.2f),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.dp)
+                                    .padding(end = 8.dp)
+                                    .height(3.dp)
                                     .clip(RoundedCornerShape(50)),
                             )
                         } else {
@@ -307,7 +305,8 @@ fun BuildWaitMiniGameSheet(
                                 trackColor = statusTint.copy(alpha = 0.2f),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.dp)
+                                    .padding(end = 8.dp)
+                                    .height(3.dp)
                                     .clip(RoundedCornerShape(50)),
                             )
                         }
@@ -315,153 +314,142 @@ fun BuildWaitMiniGameSheet(
                 }
             }
 
-            // HUD: Score, Best, Shields
+            // 2. Quick 12-Game Horizontal Switcher Strip
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(ArcadeGame.entries, key = { it.id }) { game ->
+                    val selected = game == selectedGame && !showCatalog
+                    FilterChip(
+                        selected = selected,
+                        onClick = { selectGame(game) },
+                        label = {
+                            Text(
+                                text = game.title,
+                                maxLines = 1,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color(0xFF101829),
+                            labelColor = Color(0xFFCBD5E1),
+                            selectedContainerColor = game.accent.copy(alpha = 0.24f),
+                            selectedLabelColor = Color.White,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = Color(0xFF1E293B),
+                            selectedBorderColor = game.accent,
+                        ),
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    )
+                }
+            }
+
+            // 3. Compact Telemetry HUD
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
             ) {
-                Text(
-                    text = "Score: $score",
-                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = CyanSpark,
-                )
-                Text(
-                    text = "Best: $bestScore",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                    color = AmberThink,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    repeat(3) { i ->
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(if (i < shields) EmeraldSync else MaterialTheme.colorScheme.outlineVariant),
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "SCORE ${hud.score}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
+                        color = CyanSpark,
+                    )
+                    Text(
+                        text = "BEST ${bestScores[selectedGame.id] ?: 0}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = AmberThink,
+                    )
+                    Text(
+                        text = "W${hud.wave}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = IndigoPrism,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (hud.secondaryLabel.isNotBlank()) {
+                        Text(
+                            text = hud.secondaryLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = Color(0xFF94A3B8),
                         )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        repeat(hud.maxShields.coerceIn(1, 6)) { i ->
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(if (i < hud.shields) EmeraldSync else Color(0xFF334155)),
+                            )
+                        }
                     }
                 }
             }
 
-            // 60fps Game Arena
+            // 4. Full-Size Game Display Area + Catalog Overlay
             Box(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .height(320.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF0A0F1E), Color(0xFF111A30))
-                        )
-                    )
-                    .pointerInput(isPlaying) {
-                        detectTapGestures { offset ->
-                            if (size.width > 0) {
-                                playerX = (offset.x / size.width.toFloat()).coerceIn(0.08f, 0.92f)
-                            }
-                        }
-                    }
-                    .pointerInput(isPlaying) {
-                        detectHorizontalDragGestures { change, _ ->
-                            if (size.width > 0) {
-                                playerX = (change.position.x / size.width.toFloat()).coerceIn(0.08f, 0.92f)
-                            }
-                        }
-                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF040710))
                     .testTag("build_game_canvas"),
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    // Read frameTick so Canvas redraws smoothly every frame without recomposing outer UI
-                    @Suppress("UNUSED_EXPRESSION")
-                    frameTick
-
-                    // Subtle grid lines
-                    val cols = 5
-                    for (c in 1 until cols) {
-                        val gx = size.width * (c / cols.toFloat())
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.04f),
-                            start = Offset(gx, 0f),
-                            end = Offset(gx, size.height),
-                            strokeWidth = 1.dp.toPx(),
-                        )
-                    }
-
-                    // Falling items
-                    for (item in items) {
-                        val cx = item.xNorm * size.width
-                        val cy = item.yNorm * size.height
-                        if (item.isSpark) {
-                            drawCircle(
-                                color = CyanSpark.copy(alpha = 0.25f),
-                                radius = 15.dp.toPx(),
-                                center = Offset(cx, cy),
-                            )
-                            drawCircle(
-                                color = CyanSpark,
-                                radius = 8.dp.toPx(),
-                                center = Offset(cx, cy),
-                            )
-                        } else {
-                            val half = 11.dp.toPx()
-                            drawRoundRect(
-                                color = RoseError,
-                                topLeft = Offset(cx - half, cy - half),
-                                size = Size(half * 2, half * 2),
-                                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                            )
-                        }
-                    }
-
-                    // Player orb
-                    val px = playerX * size.width
-                    val py = size.height * 0.87f
-                    drawCircle(
-                        color = EmeraldSync.copy(alpha = 0.28f),
-                        radius = 22.dp.toPx(),
-                        center = Offset(px, py),
-                    )
-                    drawCircle(
-                        color = EmeraldSync,
-                        radius = 12.dp.toPx(),
-                        center = Offset(px, py),
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = 4.dp.toPx(),
-                        center = Offset(px, py),
-                    )
+                when (selectedGame) {
+                    ArcadeGame.CYBER_FPS -> CyberCorridorFpsGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.FPV_DRONE_TRENCH -> FpvDroneTrenchGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.SNIPER_RECON -> SniperRooftopGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.STARFIGHTER_3D -> StarfighterCockpitGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.NEON_BOSS_RUSH -> NeonBossRushGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.TWIN_STICK_ARENA -> TwinStickArenaGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.BUNKER_DEFENSE -> BunkerDefenseGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.GUNSHIP_STRIKE -> GunshipStrikeGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.TANK_RICOCHET -> TankRicochetGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.JET_DOGFIGHT -> HorizonDogfightGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.CYBER_RUNNER -> CyberRunner3DGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.ORBITAL_SLINGSHOT -> GravitySlingshotGame(isPlaying, resetSignal, ::handleHudUpdate)
                 }
 
-                // Pause / Game Over overlay
-                if (userPaused || isGameOver) {
+                // Pause / Auto-Paused / Game Over Overlay
+                if ((userPaused || hud.isGameOver) && !showCatalog) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xB3070B14)),
+                            .background(Color(0xCC050914)),
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(24.dp),
                         ) {
                             Text(
                                 text = when {
-                                    isGameOver -> "Game Over"
+                                    hud.isGameOver -> "Mission Failed"
                                     autoPauseReason != null -> autoPauseReason.orEmpty()
                                     else -> "Game Paused"
                                 },
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = Color.White,
                             )
                             Text(
-                                text = "Score $score · Best $bestScore",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                text = "${selectedGame.title} · Score ${hud.score} · Best ${bestScores[selectedGame.id] ?: 0}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                                 color = CyanSpark,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (!isGameOver) {
+                                if (!hud.isGameOver) {
                                     Button(
                                         onClick = {
                                             userPaused = false
@@ -470,17 +458,130 @@ fun BuildWaitMiniGameSheet(
                                         modifier = Modifier.height(48.dp),
                                     ) {
                                         Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
+                                        Spacer(Modifier.width(6.dp))
                                         Text("Resume")
                                     }
                                 }
                                 OutlinedButton(
-                                    onClick = { restartGame() },
+                                    onClick = {
+                                        hud = ArcadeHudState()
+                                        resetSignal++
+                                        userPaused = false
+                                        autoPauseReason = null
+                                    },
                                     modifier = Modifier.height(48.dp),
                                 ) {
                                     Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (isGameOver) "Play Again" else "Restart")
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (hud.isGameOver) "Play Again" else "Restart")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { showCatalog = true },
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Icon(Icons.Outlined.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Switch Game (12)")
+                            }
+                        }
+                    }
+                }
+
+                // Expandable "All 12 Games" Selector Catalog Overlay
+                androidx.compose.animation.AnimatedVisibility(visible = showCatalog) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xF5070B16))
+                            .padding(14.dp)
+                            .testTag("arcade_catalog_overlay"),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Outlined.RocketLaunch, contentDescription = null, tint = CyanSpark, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "All 12 Tactical & FPV Games",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = { showCatalog = false },
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Text("Back to Game", color = CyanSpark)
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val categories = listOf<ArcadeCategory?>(null) + ArcadeCategory.entries
+                            categories.forEach { cat ->
+                                val isSel = catalogFilter == cat
+                                FilterChip(
+                                    selected = isSel,
+                                    onClick = { catalogFilter = cat },
+                                    label = { Text(cat?.label ?: "All (12)") },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                )
+                            }
+                        }
+
+                        val visibleGames = ArcadeGame.entries.filter { catalogFilter == null || it.category == catalogFilter }
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 155.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            items(visibleGames, key = { it.id }) { game ->
+                                val isCurrent = game == selectedGame
+                                val best = bestScores[game.id] ?: 0
+                                Surface(
+                                    onClick = { selectGame(game) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isCurrent) game.accent.copy(alpha = 0.18f) else Color(0xFF101829),
+                                    border = BorderStroke(1.dp, if (isCurrent) game.accent else Color(0xFF1E293B)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(12.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = game.accent.copy(alpha = 0.2f),
+                                            ) {
+                                                Text(
+                                                    text = game.category.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = game.accent,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            Text(
+                                                text = "Best $best",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = AmberThink,
+                                            )
+                                        }
+                                        Text(
+                                            text = game.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                        )
+                                        Text(
+                                            text = game.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF94A3B8),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -488,10 +589,16 @@ fun BuildWaitMiniGameSheet(
                 }
             }
 
+            // 5. Compact Control Hint Footer
             Text(
-                text = "Tap or slide horizontally to move. Auto-pauses when the build finishes or stops.",
+                text = "${selectedGame.title} · ${selectedGame.controlHint}",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color(0xFF94A3B8),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
     }

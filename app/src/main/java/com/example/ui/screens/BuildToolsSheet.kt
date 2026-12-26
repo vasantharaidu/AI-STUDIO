@@ -225,7 +225,7 @@ fun BuildToolsSheet(
                 )
                 ToolTile(
                     icon = Icons.Outlined.PlayArrow,
-                    label = "Mini-Game",
+                    label = "Arcade (12)",
                     onClick = { onDismiss(); onOpenMiniGame() },
                     modifier = Modifier.weight(1f),
                 )

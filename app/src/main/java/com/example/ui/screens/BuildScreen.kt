@@ -865,7 +865,7 @@ fun BuildScreen(
                                     selected = true,
                                     onClick = { showMiniGame = true },
                                     leadingIcon = { Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                    label = { Text("Play Game") },
+                                    label = { Text("Arcade (12)") },
                                     modifier = Modifier.testTag("composer_play_game_chip"),
                                 )
                             }
@@ -880,6 +880,7 @@ fun BuildScreen(
                         elapsedSeconds = runElapsedSeconds,
                         onDismiss = { showInlineFrostGame = false },
                         onStopGeneration = { viewModel.stopGeneration() },
+                        onExpandFullGame = { showMiniGame = true },
                     )
                 } else {
                 // Floating Pill Composer (ChatGPT / Claude signature feel)

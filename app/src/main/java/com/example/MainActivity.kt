@@ -99,6 +99,7 @@ import com.example.ui.viewmodel.StudioViewModel
 import com.example.core.CrashGuard
 import com.example.core.UpdateNotificationHelper
 import com.example.ui.components.BuildGameStatus
+import com.example.ui.components.BuildWaitMiniGameSheet
 import com.example.ui.components.UpdateAvailablePopupDialog
 import com.example.ui.viewmodel.UpdaterViewModel
 import com.google.firebase.Firebase
@@ -348,6 +349,7 @@ private fun StudioShell(
     var promptsInitialSubTab by remember { mutableIntStateOf(0) }
     var updatesInitialSubTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
+    var showArcadeDialog by remember { mutableStateOf(false) }
     val hasCrashReport = remember(context, showSettings) {
         CrashGuard.getLatestCrash(context) != null
     }
@@ -487,6 +489,9 @@ private fun StudioShell(
                 onOpenSearch = {
                     studioViewModel.selectProject(null)
                     activeTab = StudioTab.PROJECTS
+                },
+                onOpenArcade = {
+                    showArcadeDialog = true
                 },
             )
         },
@@ -891,6 +896,46 @@ private fun StudioShell(
                 onSignOut()
             },
             onBack = { showSettings = false },
+        )
+    }
+
+    if (showArcadeDialog) {
+        val activeCiRun = updaterState.workflowRuns.firstOrNull {
+            it.status == "in_progress" || it.status == "queued"
+        }
+        val drawerBuildStatus = when (val st = updaterState.status) {
+            is UpdaterStatus.Downloading -> BuildGameStatus(
+                isRunning = true,
+                title = "Downloading ${st.release.tagName}",
+                detail = "${(st.progress * 100).toInt()}% downloaded · auto-pauses when ready",
+                progress = st.progress,
+            )
+            is UpdaterStatus.ReadyToInstall -> BuildGameStatus(
+                isRunning = false,
+                title = "Ready to install ${st.release.tagName}",
+                detail = "Download finished — open App Updates to install.",
+            )
+            else -> when {
+                activeCiRun != null || updaterState.isAutoUpdateDispatching -> BuildGameStatus(
+                    isRunning = true,
+                    title = "CI Build #${activeCiRun?.runNumber ?: ""} Running",
+                    detail = "GitHub Actions is building your APK…",
+                )
+                buildState.isGenerating -> BuildGameStatus(
+                    isRunning = true,
+                    title = "${buildState.selectedModel.displayName} Building",
+                    detail = "Generating code & app updates · auto-pauses when done",
+                )
+                else -> BuildGameStatus(
+                    isRunning = false,
+                    title = "App Build Idle",
+                    detail = "Start a build or CI run anytime — live build status appears here",
+                )
+            }
+        }
+        BuildWaitMiniGameSheet(
+            buildStatus = drawerBuildStatus,
+            onDismiss = { showArcadeDialog = false },
         )
     }
 
