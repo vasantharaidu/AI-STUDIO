@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Add
 import com.example.ui.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -108,6 +109,7 @@ fun PromptsScreen(
     themeUpdateStatusMessage: String? = null,
     onCheckThemeUpdates: () -> Unit = {},
     onPublishThemeManifest: () -> Unit = {},
+    onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -147,8 +149,20 @@ fun PromptsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(start = if (onOpenDrawer != null) 6.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
             ) {
+                if (onOpenDrawer != null) {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("prompts_drawer_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Menu,
+                            contentDescription = "Open navigation menu",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when (hubTab) {

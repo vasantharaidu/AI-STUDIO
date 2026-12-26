@@ -38,10 +38,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
-import com.example.ui.icons.outlined.Forum
-import com.example.ui.icons.outlined.Storage
-import com.example.ui.icons.outlined.Visibility
-import com.example.ui.icons.outlined.FolderOpen
 import com.example.ui.components.StudioSideDrawerContent
 import com.example.ui.screens.DatabaseBrowserPanel
 import com.example.ui.screens.WorkspacePreviewPanel
@@ -345,7 +341,7 @@ private fun StudioShell(
         updaterState.status is UpdaterStatus.ReadyToInstall
 
     var activeTab by remember { mutableStateOf(if (openUpdatesFromIntent) StudioTab.UPDATES else StudioTab.BUILD) }
-    var workspacePane by remember { mutableIntStateOf(0) } // 0=Chat, 1=Preview, 2=Files, 3=Database
+    var workspacePane by remember { mutableIntStateOf(0) } // 0=Chat, 1=Preview, 2=Database
     var historySignal by remember { mutableIntStateOf(0) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var gitHubInitialSubTab by remember { mutableIntStateOf(0) }
@@ -362,8 +358,9 @@ private fun StudioShell(
         activeTab == StudioTab.GITHUB -> "github"
         activeTab == StudioTab.PROMPTS -> "prompts"
         activeTab == StudioTab.UPDATES -> "updates"
-        activeTab == StudioTab.PROJECTS || workspacePane == 2 -> "projects"
-        workspacePane == 3 -> "database"
+        activeTab == StudioTab.PROJECTS -> "projects"
+        workspacePane == 1 -> "preview"
+        workspacePane == 2 -> "database"
         buildState.selectedModel.isImageModel -> "images"
         else -> "chat"
     }
@@ -421,18 +418,13 @@ private fun StudioShell(
         }
     }
 
-    BackHandler(enabled = (activeTab == StudioTab.UPDATES || workspacePane != 0) && !showSettings) {
-        if (activeTab == StudioTab.UPDATES) activeTab = StudioTab.BUILD
-        else workspacePane = 0
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
     }
 
-    val workspaceTabs = remember {
-        listOf(
-            Triple(0, "Chat", Icons.Outlined.Forum),
-            Triple(1, "Preview", Icons.Outlined.Visibility),
-            Triple(2, "Files", Icons.Outlined.FolderOpen),
-            Triple(3, "Database", Icons.Outlined.Storage),
-        )
+    BackHandler(enabled = (activeTab == StudioTab.UPDATES || (activeTab == StudioTab.BUILD && workspacePane != 0)) && !showSettings && !drawerState.isOpen) {
+        if (activeTab == StudioTab.UPDATES) activeTab = StudioTab.BUILD
+        else workspacePane = 0
     }
 
     ModalNavigationDrawer(
@@ -479,9 +471,13 @@ private fun StudioShell(
                     gitHubInitialSubTab = 0
                     activeTab = StudioTab.GITHUB
                 },
+                onOpenPreview = {
+                    activeTab = StudioTab.BUILD
+                    workspacePane = 1
+                },
                 onOpenDatabase = {
                     activeTab = StudioTab.BUILD
-                    workspacePane = 3
+                    workspacePane = 2
                 },
                 onOpenUpdates = {
                     updatesInitialSubTab = 0
@@ -504,22 +500,27 @@ private fun StudioShell(
             bottomBar = {
                 if (!useRail) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        workspaceTabs.forEach { (paneIdx, label, iconVec) ->
-                            val selected = activeTab == StudioTab.BUILD && workspacePane == paneIdx
+                        NAV_TABS.forEach { tab ->
+                            val selected = activeTab == tab
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = {
-                                    activeTab = StudioTab.BUILD
-                                    workspacePane = paneIdx
+                                    when (tab) {
+                                        StudioTab.BUILD -> workspacePane = 0
+                                        StudioTab.GITHUB -> gitHubInitialSubTab = 0
+                                        StudioTab.PROMPTS -> promptsInitialSubTab = 0
+                                        else -> Unit
+                                    }
+                                    activeTab = tab
                                 },
                                 icon = {
                                     Icon(
-                                        imageVector = iconVec,
-                                        contentDescription = label,
+                                        imageVector = tabIcon(tab, selected),
+                                        contentDescription = tab.label,
                                     )
                                 },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("workspace_tab_${label.lowercase()}"),
+                                label = { Text(tab.label, maxLines = 1) },
+                                modifier = Modifier.testTag("tab_${tab.name.lowercase()}"),
                             )
                         }
                     }
@@ -534,22 +535,27 @@ private fun StudioShell(
             ) {
                 if (useRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                        workspaceTabs.forEach { (paneIdx, label, iconVec) ->
-                            val selected = activeTab == StudioTab.BUILD && workspacePane == paneIdx
+                        NAV_TABS.forEach { tab ->
+                            val selected = activeTab == tab
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = {
-                                    activeTab = StudioTab.BUILD
-                                    workspacePane = paneIdx
+                                    when (tab) {
+                                        StudioTab.BUILD -> workspacePane = 0
+                                        StudioTab.GITHUB -> gitHubInitialSubTab = 0
+                                        StudioTab.PROMPTS -> promptsInitialSubTab = 0
+                                        else -> Unit
+                                    }
+                                    activeTab = tab
                                 },
                                 icon = {
                                     Icon(
-                                        imageVector = iconVec,
-                                        contentDescription = label,
+                                        imageVector = tabIcon(tab, selected),
+                                        contentDescription = tab.label,
                                     )
                                 },
-                                label = { Text(label) },
-                                modifier = Modifier.testTag("workspace_rail_${label.lowercase()}"),
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("rail_${tab.name.lowercase()}"),
                             )
                         }
                     }
@@ -594,58 +600,12 @@ private fun StudioShell(
                                             gitHubInitialSubTab = 0
                                             activeTab = StudioTab.GITHUB
                                         },
+                                        onBackToChat = { workspacePane = 0 },
+                                        onOpenDrawer = openDrawer,
+                                        onOpenDatabase = { workspacePane = 2 },
                                     )
                                 }
-                                2 -> ProjectsScreen(
-                                    projectsState = projectsState,
-                                    selectedProjectId = selectedProjectId,
-                                    projectFilesState = projectFilesState,
-                                    isolationConfigs = isolationConfigs,
-                                    userPhotoUrl = user.photoUrl?.toString(),
-                                    userDisplayName = user.displayName ?: user.email,
-                                    onSelectProject = studioViewModel::selectProject,
-                                    onCreateProject = { name, desc, stack, dbMode, dbNamespace, customHost ->
-                                        studioViewModel.createProject(
-                                            name = name,
-                                            description = desc,
-                                            stack = stack,
-                                            dbMode = dbMode,
-                                            dbNamespace = dbNamespace,
-                                            customHostOrProjectId = customHost,
-                                        )
-                                    },
-                                    onDeleteProject = studioViewModel::deleteProject,
-                                    onSaveFile = { projId, fileId, path, lang, content ->
-                                        studioViewModel.saveFile(projId, fileId, path, lang, content)
-                                    },
-                                    onDeleteFile = studioViewModel::deleteFile,
-                                    onSendFileToBuild = { fileName, content ->
-                                        studioViewModel.loadFileIntoBuildPrompt(fileName, content)
-                                        workspacePane = 0
-                                    },
-                                    onOpenInBuildCoach = { projId ->
-                                        val proj = projects.firstOrNull { it.id == projId }
-                                        studioViewModel.linkProjectToBuild(proj)
-                                        workspacePane = 0
-                                    },
-                                    onOpenGitHubPush = { projectId ->
-                                        studioViewModel.selectProject(projectId)
-                                        gitHubInitialSubTab = 1
-                                        activeTab = StudioTab.GITHUB
-                                    },
-                                    onOpenGitHubRepos = {
-                                        gitHubInitialSubTab = 0
-                                        activeTab = StudioTab.GITHUB
-                                    },
-                                    onOpenSettings = { showSettings = true },
-                                    onOpenDrawer = openDrawer,
-                                    onOpenGallery = {
-                                        promptsInitialSubTab = 0
-                                        activeTab = StudioTab.PROMPTS
-                                    },
-                                    onCopyFeedback = studioViewModel::showMessage,
-                                )
-                                3 -> {
+                                2 -> {
                                     val dbRepo = remember(appContext) { StudioRepository(appContext) }
                                     DatabaseBrowserPanel(
                                         repository = dbRepo,
@@ -655,6 +615,9 @@ private fun StudioShell(
                                         },
                                         onOpenSettings = { showSettings = true },
                                         onFeedback = studioViewModel::showMessage,
+                                        onBackToChat = { workspacePane = 0 },
+                                        onOpenDrawer = openDrawer,
+                                        onOpenPreview = { workspacePane = 1 },
                                     )
                                 }
                                 else -> {
@@ -830,6 +793,7 @@ private fun StudioShell(
                                     studioViewModel.showMessage(status)
                                 }
                             },
+                            onOpenDrawer = openDrawer,
                         )
                         StudioTab.GITHUB -> GitHubScreen(
                             state = gitHubState,
@@ -854,6 +818,7 @@ private fun StudioShell(
                                 updatesInitialSubTab = 1
                                 activeTab = StudioTab.UPDATES
                             },
+                            onOpenDrawer = openDrawer,
                         )
                         StudioTab.UPDATES -> UpdaterScreen(
                             state = updaterState,

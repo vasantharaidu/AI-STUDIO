@@ -41,8 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.icons.outlined.AutoAwesome
 import com.example.ui.icons.outlined.Code
-import com.example.ui.icons.outlined.Description
-import com.example.ui.icons.outlined.FolderOpen
 import com.example.ui.icons.outlined.Forum
 import com.example.ui.icons.outlined.History
 import com.example.ui.icons.outlined.Image
@@ -50,6 +48,7 @@ import com.example.ui.icons.outlined.Key
 import com.example.ui.icons.outlined.LibraryBooks
 import com.example.ui.icons.outlined.NewReleases
 import com.example.ui.icons.outlined.Storage
+import com.example.ui.icons.outlined.Visibility
 import com.example.ui.icons.outlined.Widgets
 
 /**
@@ -71,6 +70,7 @@ fun StudioSideDrawerContent(
     onOpenMyApps: () -> Unit,
     onOpenGallery: () -> Unit,
     onOpenGitHub: () -> Unit,
+    onOpenPreview: () -> Unit,
     onOpenDatabase: () -> Unit,
     onOpenUpdates: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -220,12 +220,11 @@ fun StudioSideDrawerContent(
                     testTag = "drawer_updates",
                 )
                 DrawerItemRow(
-                    icon = Icons.Outlined.Description,
+                    icon = Icons.Outlined.Visibility,
                     label = "Preview",
                     selected = activeRouteKey == "preview",
-                    onClick = { onClose(); onOpenDatabase() },
-                    enabled = false,
-                    testTag = "drawer_docs_hint",
+                    onClick = { onClose(); onOpenPreview() },
+                    testTag = "drawer_preview",
                 )
             }
 

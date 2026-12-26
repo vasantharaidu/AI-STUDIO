@@ -21,8 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,6 +64,7 @@ import com.example.ui.icons.outlined.AutoAwesome
 import com.example.ui.icons.outlined.ContentCopy
 import com.example.ui.icons.outlined.ExpandMore
 import com.example.ui.icons.outlined.Storage
+import com.example.ui.icons.outlined.Visibility
 import com.example.ui.theme.CodeTextStyle
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -77,6 +80,9 @@ fun DatabaseBrowserPanel(
     onOptimizeWithAi: (summaryPrompt: String) -> Unit,
     onOpenSettings: () -> Unit,
     onFeedback: (String) -> Unit,
+    onBackToChat: () -> Unit = {},
+    onOpenDrawer: (() -> Unit)? = null,
+    onOpenPreview: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -113,8 +119,45 @@ fun DatabaseBrowserPanel(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 20.dp, vertical = 18.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (onOpenDrawer != null) {
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier.testTag("db_drawer_button"),
+                ) {
+                    Icon(Icons.Outlined.Menu, contentDescription = "Open navigation menu")
+                }
+            } else {
+                IconButton(
+                    onClick = onBackToChat,
+                    modifier = Modifier.testTag("db_back_button"),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back to Chat")
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (onOpenPreview != null) {
+                TextButton(
+                    onClick = onOpenPreview,
+                    modifier = Modifier.testTag("db_open_preview_button"),
+                ) {
+                    Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Preview")
+                }
+            }
+            TextButton(
+                onClick = onBackToChat,
+                modifier = Modifier.testTag("db_back_to_chat_button"),
+            ) {
+                Text("Chat")
+            }
+        }
         // Centered AI Studio-style Database Hero Header
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

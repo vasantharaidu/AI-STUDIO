@@ -34,6 +34,7 @@ import com.example.ui.icons.outlined.Description
 import com.example.ui.icons.outlined.Folder
 import com.example.ui.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Menu
 import com.example.ui.icons.outlined.OpenInNew
 import com.example.ui.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
@@ -107,6 +108,7 @@ fun GitHubScreen(
     isWorkflowPushing: Boolean = false,
     onPushWorkflow: (repo: GitHubRepo, branch: String) -> Unit = { _, _ -> },
     onOpenGitHubUpdates: () -> Unit = {},
+    onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var modeTab by remember(initialModeTab) { mutableIntStateOf(initialModeTab) } // 0 = Repos, 1 = Push, 2 = Secrets
@@ -136,8 +138,20 @@ fun GitHubScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = if (onOpenDrawer != null) 6.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
         ) {
+            if (onOpenDrawer != null) {
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier.testTag("github_drawer_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Menu,
+                        contentDescription = "Open navigation menu",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.github_title),
