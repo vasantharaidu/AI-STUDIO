@@ -62,6 +62,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.PreferencesStore
 import com.example.core.ProjectIsolationStore
+import com.example.core.RepoWorkspaceTarget
 import com.example.core.SecureTokenStore
 import com.example.core.attemptAutoSignIn
 import com.example.core.configureAppCheck
@@ -309,6 +310,23 @@ private fun StudioShell(
     val gitHubState by gitHubViewModel.uiState.collectAsStateWithLifecycle()
     val updaterState by updaterViewModel.uiState.collectAsStateWithLifecycle()
 
+    LaunchedEffect(gitHubState.isConnected, gitHubState.selectedRepo, gitHubState.selectedBranch) {
+        studioViewModel.setRepoWorkspaceProvider {
+            val token = gitHubViewModel.getActiveTokenForProfile()
+            val repo = gitHubViewModel.uiState.value.selectedRepo
+            val branch = gitHubViewModel.uiState.value.selectedBranch
+            if (!token.isNullOrBlank() && repo != null) {
+                RepoWorkspaceTarget(token = token, repo = repo, branch = branch)
+            } else {
+                null
+            }
+        }
+        studioViewModel.setOnApkBuildDispatched {
+            val repoFullName = gitHubViewModel.uiState.value.selectedRepo?.fullName
+            updaterViewModel.checkForUpdates(repoOverride = repoFullName)
+        }
+    }
+
     val projects = (projectsState as? UiDataState.Success)?.data.orEmpty()
     val sessions = (sessionsState as? UiDataState.Success)?.data.orEmpty()
     val hasUpdateBadge = updaterState.status is UpdaterStatus.UpdateAvailable ||
@@ -488,6 +506,8 @@ private fun StudioShell(
                                     gitHubInitialSubTab = 1
                                     activeTab = StudioTab.GITHUB
                                 },
+                                connectedRepoName = if (gitHubState.isConnected) gitHubState.selectedRepo?.fullName else null,
+                                connectedRepoBranch = gitHubState.selectedBranch,
                                 hasUpdateBadge = hasUpdateBadge || hasCrashReport,
                                 externalBuildStatus = externalBuildStatus,
                             )

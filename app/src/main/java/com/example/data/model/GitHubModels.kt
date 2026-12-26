@@ -201,3 +201,16 @@ data class CreateIssueResponse(
     @Json(name = "html_url") val htmlUrl: String = "",
     val title: String = "",
 )
+
+@JsonClass(generateAdapter = true)
+data class GitTreeNode(
+    val path: String = "",
+    val type: String = "", // "blob" or "tree"
+    val size: Long? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GitTreeResponse(
+    val tree: List<GitTreeNode> = emptyList(),
+    val truncated: Boolean = false,
+)

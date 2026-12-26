@@ -10,6 +10,8 @@ import com.example.core.AppDatabaseMode
 import com.example.core.PreferencesStore
 import com.example.core.ProjectIsolationConfig
 import com.example.core.ProjectIsolationStore
+import com.example.core.RepoAgentHelper
+import com.example.core.RepoWorkspaceTarget
 import com.example.core.StudioCatalogSync
 import com.example.data.model.ExtractedCodeBlock
 import com.example.data.model.GeminiModelSpec
@@ -31,6 +33,7 @@ import com.example.data.model.UiDataState
 import com.example.data.remote.ChatTurnInput
 import com.example.data.remote.GeminiRepository
 import com.example.data.remote.GenerationParams
+import com.example.data.remote.GitHubRepository
 import com.example.data.remote.StreamChunkEvent
 import com.example.data.repository.StarterCatalog
 import com.example.data.repository.StudioRepository
@@ -84,6 +87,25 @@ class StudioViewModel(
 
     private var activeGenerationJob: Job? = null
     private var activeFilesJob: Job? = null
+    private val gitHubRepository = GitHubRepository()
+    private var repoTargetProvider: (() -> RepoWorkspaceTarget?)? = null
+    private var onApkBuildDispatched: (() -> Unit)? = null
+
+    fun setRepoWorkspaceProvider(provider: () -> RepoWorkspaceTarget?) {
+        repoTargetProvider = provider
+    }
+
+    fun setOnApkBuildDispatched(callback: () -> Unit) {
+        onApkBuildDispatched = callback
+    }
+
+    fun toggleRepoMode() {
+        _buildState.update { it.copy(repoModeEnabled = !it.repoModeEnabled) }
+    }
+
+    fun toggleAutoCommitRepo() {
+        _buildState.update { it.copy(autoCommitRepo = !it.autoCommitRepo) }
+    }
 
     val projectsState: StateFlow<UiDataState<List<StudioProject>>> = repository.observeProjects()
         .map<List<StudioProject>, UiDataState<List<StudioProject>>> { UiDataState.Success(it) }
@@ -625,8 +647,20 @@ class StudioViewModel(
             }
         }
 
+        val repoTarget = if (isBuildAppMode && state.repoModeEnabled) {
+            repoTargetProvider?.invoke()
+        } else null
+
         if (isBuildAppMode) {
-            _buildState.update { it.copy(buildStepLabel = "Planning & writing app files…") }
+            _buildState.update {
+                it.copy(
+                    buildStepLabel = if (repoTarget != null) {
+                        "Reading ${repoTarget.repo.name} file tree…"
+                    } else {
+                        "Planning & writing app files…"
+                    }
+                )
+            }
         }
 
         val params = GenerationParams(
@@ -683,11 +717,60 @@ class StudioViewModel(
         activeGenerationJob = viewModelScope.launch {
             val accumulator = StringBuilder()
             try {
+                // Step 1: Read real GitHub repo tree & relevant files when repo-aware Build mode is active
+                var loadedRepoFiles: Map<String, String> = emptyMap()
+                var effectivePromptForRun = promptText
+                var effectiveParams = params
+                if (repoTarget != null) {
+                    val treeResult = gitHubRepository.fetchRepoTreePaths(
+                        token = repoTarget.token,
+                        owner = repoTarget.repo.owner.login,
+                        repo = repoTarget.repo.name,
+                        branch = repoTarget.branch,
+                    )
+                    val treePaths = treeResult.getOrNull().orEmpty()
+                    if (treePaths.isNotEmpty()) {
+                        val pickedPaths = RepoAgentHelper.pickRelevantFiles(
+                            prompt = basePrompt,
+                            treePaths = treePaths,
+                            maxFiles = 5,
+                        )
+                        _buildState.update {
+                            it.copy(buildStepLabel = "Loading ${pickedPaths.size} file${if (pickedPaths.size == 1) "" else "s"} from ${repoTarget.repo.name}…")
+                        }
+                        loadedRepoFiles = gitHubRepository.fetchMultipleFiles(
+                            token = repoTarget.token,
+                            owner = repoTarget.repo.owner.login,
+                            repo = repoTarget.repo.name,
+                            branch = repoTarget.branch,
+                            paths = pickedPaths,
+                        )
+                        val repoContext = RepoAgentHelper.buildRepoContextPrompt(
+                            repoFullName = repoTarget.repo.fullName,
+                            branch = repoTarget.branch,
+                            treePaths = treePaths,
+                            fileContents = loadedRepoFiles,
+                        )
+                        effectivePromptForRun = "$repoContext\n\n### User Request\n$promptText"
+                        effectiveParams = params.copy(
+                            systemInstruction = params.systemInstruction +
+                                "\n\nREPO-AWARE EDIT RULES:\n" +
+                                "- You are editing the REAL connected GitHub repository above.\n" +
+                                "- Reuse existing package names, imports, theme colors, helpers, and architecture.\n" +
+                                "- Use the EXACT relative file path from the repository tree as line 1 of every code block (e.g. `// app/src/main/java/...`).\n" +
+                                "- Output only files you create or modify — complete, compile-ready contents with no ellipsis/TODO stubs."
+                        )
+                    }
+                    _buildState.update {
+                        it.copy(buildStepLabel = "Writing edits for ${repoTarget.repo.name}…")
+                    }
+                }
+
                 geminiRepository.streamReply(
                     history = historyTurns,
-                    promptText = promptText,
+                    promptText = effectivePromptForRun,
                     attachedBitmaps = images.map { it.bitmap },
-                    params = params,
+                    params = effectiveParams,
                 ).collect { event ->
                     when (event) {
                         is StreamChunkEvent.FallbackNotice -> {
@@ -800,22 +883,83 @@ class StudioViewModel(
                                     selectProject(targetProjId)
                                 }
 
+                                val repoFiles = if (repoTarget != null) {
+                                    extractedBlocks.mapNotNull { block ->
+                                        val cleanPath = RepoAgentHelper.sanitizeRepoPath(block.suggestedPath)
+                                            ?: return@mapNotNull null
+                                        ProjectFile(
+                                            path = cleanPath,
+                                            language = block.language,
+                                            content = block.code,
+                                        )
+                                    }
+                                } else emptyList()
+                                val repoChanges = if (repoTarget != null) {
+                                    repoFiles.map { pf ->
+                                        RepoAgentHelper.computeLineChange(
+                                            path = pf.path,
+                                            oldContent = loadedRepoFiles[pf.path],
+                                            newContent = pf.content,
+                                        )
+                                    }
+                                } else emptyList()
+                                val commitMsg = if (repoTarget != null && repoFiles.isNotEmpty()) {
+                                    RepoAgentHelper.buildCommitMessage(basePrompt, repoFiles)
+                                } else null
+
+                                var autoCommitSha: String? = null
+                                var autoCommitUrl: String? = null
+                                var autoCommitError: String? = null
+                                if (repoTarget != null && repoFiles.isNotEmpty() && state.autoCommitRepo) {
+                                    _buildState.update {
+                                        it.copy(buildStepLabel = "Committing ${repoFiles.size} files to ${repoTarget.repo.name}…")
+                                    }
+                                    gitHubRepository.pushFiles(
+                                        token = repoTarget.token,
+                                        repo = repoTarget.repo,
+                                        branch = repoTarget.branch,
+                                        commitMessage = commitMsg ?: "feat(studio): update files",
+                                        files = repoFiles,
+                                    ).onSuccess { res ->
+                                        autoCommitSha = res.commitSha
+                                        autoCommitUrl = res.commitUrl
+                                    }.onFailure { err ->
+                                        autoCommitError = err.localizedMessage ?: "Auto-commit failed."
+                                    }
+                                }
+
+                                val snackText = when {
+                                    autoCommitSha != null ->
+                                        "Committed ${repoFiles.size} files to ${repoTarget?.repo?.name} (${autoCommitSha.orEmpty().take(7)})!"
+                                    autoCommitError != null ->
+                                        "Saved locally, commit failed: $autoCommitError"
+                                    repoTarget != null && repoFiles.isNotEmpty() ->
+                                        "Ready to commit ${repoFiles.size} file${if (repoFiles.size == 1) "" else "s"} to ${repoTarget.repo.name}"
+                                    targetProjId != null ->
+                                        "Built \"$appName\" — saved ${savedPaths.size} files to Projects!"
+                                    else ->
+                                        "Generated ${extractedBlocks.size} files — tap Save All to store in a project."
+                                }
+
                                 _buildState.update { cur ->
                                     cur.copy(
                                         isGenerating = false,
                                         buildStepLabel = null,
                                         activeProjectId = targetProjId ?: cur.activeProjectId,
-                                        statusSnackbar = if (targetProjId != null) {
-                                            "Built \"$appName\" — saved ${savedPaths.size} files to Projects!"
-                                        } else {
-                                            "Generated ${extractedBlocks.size} files — tap Save All to store in a project."
-                                        },
+                                        statusSnackbar = snackText,
                                         messages = cur.messages.map { msg ->
                                             if (msg.id == modelBubbleId) {
                                                 msg.copy(
                                                     builtProjectId = targetProjId,
                                                     builtProjectName = appName,
                                                     builtFiles = if (savedPaths.isNotEmpty()) savedPaths else extractedBlocks.map { it.suggestedPath },
+                                                    repoFullName = repoTarget?.repo?.fullName,
+                                                    repoBranch = repoTarget?.branch,
+                                                    repoCommitMessage = commitMsg,
+                                                    repoCommitSha = autoCommitSha,
+                                                    repoCommitUrl = autoCommitUrl,
+                                                    repoChanges = repoChanges,
+                                                    pendingRepoFiles = if (autoCommitSha == null) repoFiles else emptyList(),
                                                 )
                                             } else msg
                                         },
@@ -907,6 +1051,133 @@ class StudioViewModel(
             "py" in exts || "go" in exts || "sql" in exts ||
                 lower.contains("backend") || lower.contains("rest api") || lower.contains("server") -> ProjectStack.API
             else -> ProjectStack.ANDROID
+        }
+    }
+
+    fun commitBubbleToRepo(bubbleId: String, triggerBuildApk: Boolean = false) {
+        val bubble = _buildState.value.messages.firstOrNull { it.id == bubbleId } ?: return
+        val files = bubble.pendingRepoFiles
+        if (files.isEmpty()) {
+            if (triggerBuildApk && !bubble.repoCommitSha.isNullOrBlank()) {
+                triggerApkBuildForBubble(bubbleId)
+            }
+            return
+        }
+        val target = repoTargetProvider?.invoke()
+        if (target == null) {
+            showMessage("Connect a GitHub repository first.")
+            return
+        }
+        viewModelScope.launch {
+            _buildState.update { cur ->
+                cur.copy(
+                    buildStepLabel = "Committing ${files.size} file${if (files.size == 1) "" else "s"} to ${target.repo.name}…",
+                    messages = cur.messages.map { if (it.id == bubbleId) it.copy(isCommittingRepo = true) else it },
+                )
+            }
+            val commitMsg = bubble.repoCommitMessage ?: "feat(studio): update ${files.size} file(s)"
+            gitHubRepository.pushFiles(
+                token = target.token,
+                repo = target.repo,
+                branch = bubble.repoBranch ?: target.branch,
+                commitMessage = commitMsg,
+                files = files,
+            ).onSuccess { res ->
+                var workflowOk = false
+                var workflowErr: String? = null
+                if (triggerBuildApk) {
+                    _buildState.update {
+                        it.copy(buildStepLabel = "Triggering GitHub Actions APK build…")
+                    }
+                    gitHubRepository.triggerWorkflowDispatch(
+                        token = target.token,
+                        owner = target.repo.owner.login,
+                        repo = target.repo.name,
+                        branch = res.branch,
+                        releaseNotes = commitMsg,
+                    ).onSuccess {
+                        workflowOk = true
+                        onApkBuildDispatched?.invoke()
+                    }.onFailure { err ->
+                        workflowErr = err.localizedMessage ?: "Couldn't start APK build workflow."
+                    }
+                }
+                val notice = when {
+                    workflowOk -> "Committed ${res.commitSha.take(7)} & started APK build — track in Updates!"
+                    workflowErr != null -> "Committed ${res.commitSha.take(7)}, but build failed: $workflowErr"
+                    else -> "Committed ${files.size} files to ${res.repoFullName} (${res.commitSha.take(7)})!"
+                }
+                _buildState.update { cur ->
+                    cur.copy(
+                        buildStepLabel = null,
+                        statusSnackbar = notice,
+                        messages = cur.messages.map {
+                            if (it.id == bubbleId) {
+                                it.copy(
+                                    repoCommitSha = res.commitSha,
+                                    repoCommitUrl = res.commitUrl,
+                                    pendingRepoFiles = emptyList(),
+                                    repoWorkflowTriggered = workflowOk,
+                                    isCommittingRepo = false,
+                                )
+                            } else it
+                        },
+                    )
+                }
+            }.onFailure { err ->
+                _buildState.update { cur ->
+                    cur.copy(
+                        buildStepLabel = null,
+                        statusSnackbar = err.localizedMessage ?: "Commit failed.",
+                        messages = cur.messages.map { if (it.id == bubbleId) it.copy(isCommittingRepo = false) else it },
+                    )
+                }
+            }
+        }
+    }
+
+    fun triggerApkBuildForBubble(bubbleId: String) {
+        val bubble = _buildState.value.messages.firstOrNull { it.id == bubbleId } ?: return
+        val target = repoTargetProvider?.invoke()
+        if (target == null) {
+            showMessage("Connect a GitHub repository first.")
+            return
+        }
+        viewModelScope.launch {
+            _buildState.update { cur ->
+                cur.copy(
+                    buildStepLabel = "Starting APK build on ${target.repo.name}…",
+                    messages = cur.messages.map { if (it.id == bubbleId) it.copy(isCommittingRepo = true) else it },
+                )
+            }
+            gitHubRepository.triggerWorkflowDispatch(
+                token = target.token,
+                owner = target.repo.owner.login,
+                repo = target.repo.name,
+                branch = bubble.repoBranch ?: target.branch,
+                releaseNotes = bubble.repoCommitMessage ?: "Studio Mobile build",
+            ).onSuccess {
+                onApkBuildDispatched?.invoke()
+                _buildState.update { cur ->
+                    cur.copy(
+                        buildStepLabel = null,
+                        statusSnackbar = "APK build started! You'll get notified when ready in App Updates.",
+                        messages = cur.messages.map {
+                            if (it.id == bubbleId) {
+                                it.copy(repoWorkflowTriggered = true, isCommittingRepo = false)
+                            } else it
+                        },
+                    )
+                }
+            }.onFailure { err ->
+                _buildState.update { cur ->
+                    cur.copy(
+                        buildStepLabel = null,
+                        statusSnackbar = err.localizedMessage ?: "Couldn't trigger GitHub Actions workflow.",
+                        messages = cur.messages.map { if (it.id == bubbleId) it.copy(isCommittingRepo = false) else it },
+                    )
+                }
+            }
         }
     }
 

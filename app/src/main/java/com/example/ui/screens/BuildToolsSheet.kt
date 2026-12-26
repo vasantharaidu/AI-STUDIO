@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.example.ui.icons.outlined.AutoAwesome
+import com.example.ui.icons.outlined.CloudUpload
 import com.example.ui.icons.outlined.Code
 import com.example.ui.icons.outlined.CompareArrows
 import com.example.ui.icons.outlined.Palette
@@ -67,6 +68,8 @@ fun BuildToolsSheet(
     onSelectIdleAnimation: (IdleInputAnimation) -> Unit = {},
     onOpenMiniGame: () -> Unit = {},
     onToggleTokenSaver: () -> Unit,
+    connectedRepoName: String? = null,
+    onToggleAutoCommitRepo: () -> Unit = {},
     onOpenRunSettings: () -> Unit,
     onOpenCompare: () -> Unit,
     onOpenGetCode: () -> Unit,
@@ -141,6 +144,48 @@ fun BuildToolsSheet(
                         onCheckedChange = { onToggleTokenSaver() },
                         modifier = Modifier.testTag("tools_token_saver_switch"),
                     )
+                }
+            }
+
+            if (!connectedRepoName.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.autoCommitRepo) EmeraldSync.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudUpload,
+                            contentDescription = null,
+                            tint = if (state.autoCommitRepo) EmeraldSync else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (state.autoCommitRepo) "Auto-Commit Repo · ON" else "Auto-Commit Repo · OFF",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "When ON, Build App pushes edits straight to $connectedRepoName. Keep OFF to review first.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.autoCommitRepo,
+                            onCheckedChange = { onToggleAutoCommitRepo() },
+                            modifier = Modifier.testTag("tools_auto_commit_switch"),
+                        )
+                    }
                 }
             }
 

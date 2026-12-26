@@ -149,6 +149,8 @@ fun BuildScreen(
     onOpenStudioHub: (subTab: Int) -> Unit = {},
     onOpenBuiltProject: (projectId: String) -> Unit = {},
     onPushBuiltProject: (projectId: String) -> Unit = {},
+    connectedRepoName: String? = null,
+    connectedRepoBranch: String = "main",
     hasUpdateBadge: Boolean = false,
     externalBuildStatus: BuildGameStatus? = null,
     modifier: Modifier = Modifier,
@@ -620,6 +622,8 @@ fun BuildScreen(
                             onOpenSettings = onOpenSettings,
                             onOpenBuiltProject = onOpenBuiltProject,
                             onPushBuiltProject = onPushBuiltProject,
+                            onCommitBubble = { triggerBuild -> viewModel.commitBubbleToRepo(bubble.id, triggerBuild) },
+                            onTriggerBuildApk = { viewModel.triggerApkBuildForBubble(bubble.id) },
                         )
                     }
                 }
@@ -773,6 +777,25 @@ fun BuildScreen(
                             label = { Text("Chat") },
                             modifier = Modifier.testTag("composer_mode_chat_chip"),
                         )
+                    }
+                    if (!connectedRepoName.isNullOrBlank() && state.composerMode == StudioComposerMode.BUILD_APP) {
+                        val shortRepo = connectedRepoName.substringAfterLast('/')
+                        item {
+                            FilterChip(
+                                selected = state.repoModeEnabled,
+                                onClick = { viewModel.toggleRepoMode() },
+                                enabled = !state.isGenerating,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Code,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                },
+                                label = { Text("Repo: $shortRepo · $connectedRepoBranch", maxLines = 1) },
+                                modifier = Modifier.testTag("composer_repo_mode_chip"),
+                            )
+                        }
                     }
                     item {
                         FilterChip(
@@ -1034,6 +1057,8 @@ fun BuildScreen(
             },
             onOpenMiniGame = { showMiniGame = true },
             onToggleTokenSaver = viewModel::toggleTokenSaver,
+            connectedRepoName = connectedRepoName,
+            onToggleAutoCommitRepo = viewModel::toggleAutoCommitRepo,
             onOpenRunSettings = { showRunSettingsSheet = true },
             onOpenCompare = { showCompareSheet = true },
             onOpenGetCode = { showGetCodeSheet = true },
@@ -1201,6 +1226,8 @@ private fun ChatBubbleCard(
     onOpenSettings: () -> Unit = {},
     onOpenBuiltProject: (projectId: String) -> Unit = {},
     onPushBuiltProject: (projectId: String) -> Unit = {},
+    onCommitBubble: (triggerBuildApk: Boolean) -> Unit = {},
+    onTriggerBuildApk: () -> Unit = {},
 ) {
     val isUser = bubble.role == "user"
     Column(
@@ -1479,13 +1506,24 @@ private fun ChatBubbleCard(
                         }
                         if (!bubble.isStreaming) {
                             val builtId = bubble.builtProjectId
-                            if (!builtId.isNullOrBlank() && bubble.builtFiles.isNotEmpty()) {
+                            if (bubble.builtFiles.isNotEmpty() || bubble.repoChanges.isNotEmpty()) {
                                 Spacer(Modifier.height(10.dp))
                                 BuiltAppResultCard(
                                     projectName = bubble.builtProjectName ?: "Built App",
                                     savedFiles = bubble.builtFiles,
-                                    onOpenInProjects = { onOpenBuiltProject(builtId) },
-                                    onPushToGitHub = { onPushBuiltProject(builtId) },
+                                    repoFullName = bubble.repoFullName,
+                                    repoBranch = bubble.repoBranch,
+                                    repoChanges = bubble.repoChanges,
+                                    repoCommitSha = bubble.repoCommitSha,
+                                    repoCommitUrl = bubble.repoCommitUrl,
+                                    hasPendingCommit = bubble.pendingRepoFiles.isNotEmpty(),
+                                    repoWorkflowTriggered = bubble.repoWorkflowTriggered,
+                                    isCommitting = bubble.isCommittingRepo,
+                                    onOpenInProjects = { if (!builtId.isNullOrBlank()) onOpenBuiltProject(builtId) },
+                                    onPushToGitHub = { if (!builtId.isNullOrBlank()) onPushBuiltProject(builtId) },
+                                    onCommit = { onCommitBubble(false) },
+                                    onCommitAndBuild = { onCommitBubble(true) },
+                                    onTriggerBuildApk = onTriggerBuildApk,
                                 )
                             }
                             val codeBlocks = remember(bubble.text) { StarterCatalog.extractCodeBlocks(bubble.text) }
@@ -1526,13 +1564,31 @@ private fun ChatBubbleCard(
 private fun BuiltAppResultCard(
     projectName: String,
     savedFiles: List<String>,
+    repoFullName: String? = null,
+    repoBranch: String? = null,
+    repoChanges: List<com.example.core.RepoFileChangeSummary> = emptyList(),
+    repoCommitSha: String? = null,
+    repoCommitUrl: String? = null,
+    hasPendingCommit: Boolean = false,
+    repoWorkflowTriggered: Boolean = false,
+    isCommitting: Boolean = false,
     onOpenInProjects: () -> Unit,
     onPushToGitHub: () -> Unit,
+    onCommit: () -> Unit = {},
+    onCommitAndBuild: () -> Unit = {},
+    onTriggerBuildApk: () -> Unit = {},
 ) {
+    val uriHandler = LocalUriHandler.current
+    val isRepoMode = !repoFullName.isNullOrBlank()
+    val isCommitted = !repoCommitSha.isNullOrBlank()
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, EmeraldSync.copy(alpha = 0.45f)),
+        border = BorderStroke(
+            1.dp,
+            if (isCommitted || !isRepoMode) EmeraldSync.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("built_app_result_card"),
@@ -1548,51 +1604,113 @@ private fun BuiltAppResultCard(
                 Icon(
                     imageVector = Icons.Outlined.Verified,
                     contentDescription = "Build saved",
-                    tint = EmeraldSync,
+                    tint = if (isCommitted || !isRepoMode) EmeraldSync else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Built $projectName",
+                        text = if (isRepoMode) {
+                            "${repoFullName.substringAfterLast('/')} · ${repoBranch ?: "main"}"
+                        } else {
+                            "Built $projectName"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${savedFiles.size} file${if (savedFiles.size == 1) "" else "s"} auto-saved to Projects",
+                        text = when {
+                            isRepoMode && repoWorkflowTriggered ->
+                                "Committed ${repoCommitSha?.take(7).orEmpty()} · APK build running"
+                            isRepoMode && isCommitted ->
+                                "Committed ${repoCommitSha?.take(7).orEmpty()} to ${repoBranch ?: "main"}"
+                            isRepoMode && repoChanges.isNotEmpty() ->
+                                "${repoChanges.size} file${if (repoChanges.size == 1) "" else "s"} ready to review & commit"
+                            else ->
+                                "${savedFiles.size} file${if (savedFiles.size == 1) "" else "s"} auto-saved to Projects"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldSync,
+                        color = if (isCommitted || !isRepoMode) EmeraldSync else MaterialTheme.colorScheme.primary,
                     )
+                }
+                if (isCommitted && !repoCommitUrl.isNullOrBlank()) {
+                    IconButton(
+                        onClick = { runCatching { uriHandler.openUri(repoCommitUrl) } },
+                        modifier = Modifier.testTag("built_app_open_commit_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.OpenInNew,
+                            contentDescription = "Open commit on GitHub",
+                            tint = EmeraldSync,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                savedFiles.take(10).forEach { filePath ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Text(
-                            text = filePath.substringAfterLast('/'),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
+                if (isRepoMode && repoChanges.isNotEmpty()) {
+                    repoChanges.take(10).forEach { change ->
+                        val badge = if (change.isNew) {
+                            "NEW +${change.addedLines}"
+                        } else {
+                            "+${change.addedLines}/-${change.removedLines}"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = change.path.substringAfterLast('/'),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (change.isNew) EmeraldSync else MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    savedFiles.take(10).forEach { filePath ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Text(
+                                text = filePath.substringAfterLast('/'),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
-                if (savedFiles.size > 10) {
+                val totalCount = if (isRepoMode && repoChanges.isNotEmpty()) repoChanges.size else savedFiles.size
+                if (totalCount > 10) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Text(
-                            text = "+${savedFiles.size - 10} more",
+                            text = "+${totalCount - 10} more",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1604,29 +1722,100 @@ private fun BuiltAppResultCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                OutlinedButton(
-                    onClick = onOpenInProjects,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("built_app_open_projects_button"),
-                ) {
-                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Projects", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Button(
-                    onClick = onPushToGitHub,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("built_app_push_github_button"),
-                ) {
-                    Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Push APK", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                when {
+                    isRepoMode && hasPendingCommit -> {
+                        OutlinedButton(
+                            onClick = onCommit,
+                            enabled = !isCommitting,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("built_app_commit_button"),
+                        ) {
+                            if (isCommitting) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            } else {
+                                Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Commit", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = onCommitAndBuild,
+                            enabled = !isCommitting,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("built_app_commit_build_button"),
+                        ) {
+                            Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Commit & APK", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    isRepoMode && isCommitted -> {
+                        OutlinedButton(
+                            onClick = onOpenInProjects,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("built_app_open_projects_button"),
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Projects", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = onTriggerBuildApk,
+                            enabled = !isCommitting && !repoWorkflowTriggered,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("built_app_build_apk_button"),
+                        ) {
+                            if (isCommitting) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            } else {
+                                Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (repoWorkflowTriggered) "Building…" else "Build APK",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    else -> {
+                        OutlinedButton(
+                            onClick = onOpenInProjects,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("built_app_open_projects_button"),
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Projects", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = onPushToGitHub,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("built_app_push_github_button"),
+                        ) {
+                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Push APK", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
         }

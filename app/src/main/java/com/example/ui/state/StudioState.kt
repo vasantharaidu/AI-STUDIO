@@ -2,6 +2,7 @@ package com.example.ui.state
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.example.core.RepoFileChangeSummary
 import com.example.core.WebCatalogSyncState
 import com.example.data.model.ActionsSecretSummary
 import com.example.data.model.GeminiModelSpec
@@ -14,6 +15,7 @@ import com.example.data.model.ImageAspectOption
 import com.example.data.model.ImageSizeOption
 import com.example.data.model.JsonSchemaField
 import com.example.data.model.OutputMode
+import com.example.data.model.ProjectFile
 import com.example.data.model.PushResult
 import com.example.data.model.SchemaFieldType
 import com.example.data.model.ThinkingOption
@@ -60,6 +62,15 @@ data class ChatBubbleItem(
     val builtProjectId: String? = null,
     val builtProjectName: String? = null,
     val builtFiles: List<String> = emptyList(),
+    val repoFullName: String? = null,
+    val repoBranch: String? = null,
+    val repoCommitMessage: String? = null,
+    val repoCommitSha: String? = null,
+    val repoCommitUrl: String? = null,
+    val repoChanges: List<RepoFileChangeSummary> = emptyList(),
+    val pendingRepoFiles: List<ProjectFile> = emptyList(),
+    val repoWorkflowTriggered: Boolean = false,
+    val isCommittingRepo: Boolean = false,
 )
 
 data class CoachSuggestion(
@@ -88,6 +99,8 @@ data class BuildUiState(
     val activeProjectId: String? = null,
     val sessionTitle: String = "New Session",
     val composerMode: StudioComposerMode = StudioComposerMode.BUILD_APP,
+    val repoModeEnabled: Boolean = true,
+    val autoCommitRepo: Boolean = false,
     val buildStepLabel: String? = null,
     val selectedModel: GeminiModelSpec = GeminiModelSpec.DEFAULT,
     val thinkingOption: ThinkingOption = GeminiModelSpec.DEFAULT.defaultThinkingLevel,

@@ -19,6 +19,7 @@ import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.model.GitRefResponse
+import com.example.data.model.GitTreeResponse
 import com.example.data.model.ProjectFile
 import com.example.data.model.PushResult
 import com.example.data.model.PutActionsSecretRequest
@@ -30,6 +31,9 @@ import com.example.data.model.UpdateRefRequest
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import retrofit2.HttpException
@@ -115,6 +119,14 @@ interface GitHubApiService {
         @Path("repo") repo: String,
         @Path("sha") sha: String,
     ): GitCommitDetailResponse
+
+    @GET("repos/{owner}/{repo}/git/trees/{tree_sha}")
+    suspend fun getGitTree(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Path("tree_sha") treeSha: String,
+        @Query("recursive") recursive: Int = 1,
+    ): GitTreeResponse
 
     @POST("repos/{owner}/{repo}/git/blobs")
     suspend fun createBlob(
@@ -851,6 +863,85 @@ class GitHubRepository {
             throw e
         } catch (e: Exception) {
             Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
+    /**
+     * Returns sorted list of readable source/config file paths in the repo using one recursive tree call.
+     */
+    suspend fun fetchRepoTreePaths(
+        token: String,
+        owner: String,
+        repo: String,
+        branch: String,
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        try {
+            val service = buildService(token)
+            val safeBranch = branch.ifBlank { "main" }
+            val ref = service.getBranchRef(owner, repo, safeBranch)
+            val commit = service.getGitCommit(owner, repo, ref.refObject.sha)
+            val treeResp = service.getGitTree(owner, repo, commit.tree.sha, recursive = 1)
+            val skippedDirs = setOf("build/", ".gradle/", "node_modules/", "dist/", ".git/", "captures/")
+            val textExtensions = setOf(
+                "kt", "kts", "java", "xml", "json", "md", "yml", "yaml", "properties",
+                "ts", "tsx", "js", "jsx", "css", "html", "py", "go", "rs", "swift",
+                "sql", "sh", "txt", "toml", "rules", "gradle", "pro",
+            )
+            val paths = treeResp.tree
+                .asSequence()
+                .filter { it.type == "blob" && (it.size ?: 0L) in 1..400_000L }
+                .map { it.path }
+                .filter { path ->
+                    skippedDirs.none { path.startsWith(it) || path.contains("/$it") }
+                }
+                .filter { path ->
+                    val name = path.substringAfterLast('/')
+                    val ext = name.substringAfterLast('.', "").lowercase()
+                    ext in textExtensions || name.startsWith("README") || name == "Dockerfile" || name == ".gitignore"
+                }
+                .sorted()
+                .toList()
+            Result.success(paths)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(readableError(e), e))
+        }
+    }
+
+    /**
+     * Fetches up to [paths].size small text files in parallel from GitHub for repo-aware AI edits.
+     */
+    suspend fun fetchMultipleFiles(
+        token: String,
+        owner: String,
+        repo: String,
+        branch: String,
+        paths: List<String>,
+        maxBytesPerFile: Int = 14_000,
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        if (paths.isEmpty()) return@withContext emptyMap()
+        val service = buildService(token)
+        val safeBranch = branch.ifBlank { "main" }
+        coroutineScope {
+            paths.distinct().take(6).map { path ->
+                async {
+                    try {
+                        val item = service.getFileContent(owner, repo, path.trimStart('/'), safeBranch)
+                        val raw = item.content?.replace("\n", "") ?: return@async null
+                        val decoded = if (item.encoding == "base64") {
+                            String(Base64.decode(raw, Base64.DEFAULT), StandardCharsets.UTF_8)
+                        } else {
+                            raw
+                        }
+                        path to decoded.take(maxBytesPerFile)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull().toMap()
         }
     }
 }
