@@ -509,4 +509,66 @@ class StudioRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    // --- LIVE FIRESTORE DATABASE BROWSER (users/{uid}/{collection}) ---
+    suspend fun listUserCollectionDocs(collectionName: String): Result<List<StudioDbDoc>> {
+        val safeCol = collectionName.lowercase().takeIf { it in ALLOWED_BROWSER_COLLECTIONS }
+            ?: return Result.failure(IllegalArgumentException("Unsupported collection: $collectionName"))
+        val uid = requireUserId()
+        val path = "users/$uid/$safeCol"
+        return try {
+            val snap = db.collection("users").document(uid).collection(safeCol)
+                .limit(50)
+                .get()
+                .await()
+            val docs = snap.documents.map { doc ->
+                val dataMap = doc.data.orEmpty().mapValues { (_, v) ->
+                    when (v) {
+                        is com.google.firebase.Timestamp -> v.toDate().toString()
+                        else -> v
+                    }
+                }
+                val title = (doc.getString("name") ?: doc.getString("title") ?: doc.id).take(80)
+                StudioDbDoc(
+                    id = doc.id,
+                    collection = safeCol,
+                    displayTitle = title,
+                    fields = dataMap,
+                )
+            }
+            Result.success(docs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserCollectionDoc(collectionName: String, docId: String): Result<Unit> {
+        val safeCol = collectionName.lowercase().takeIf { it in ALLOWED_BROWSER_COLLECTIONS }
+            ?: return Result.failure(IllegalArgumentException("Unsupported collection: $collectionName"))
+        val uid = requireUserId()
+        val path = "users/$uid/$safeCol/$docId"
+        return try {
+            db.collection("users").document(uid).collection(safeCol).document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        val ALLOWED_BROWSER_COLLECTIONS = listOf("projects", "sessions", "templates")
+    }
 }
+
+data class StudioDbDoc(
+    val id: String,
+    val collection: String,
+    val displayTitle: String,
+    val fields: Map<String, Any?>,
+)

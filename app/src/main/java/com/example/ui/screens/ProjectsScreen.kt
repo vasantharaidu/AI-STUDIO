@@ -33,10 +33,19 @@ import com.example.ui.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import com.example.ui.icons.outlined.Description
 import com.example.ui.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
 import com.example.ui.icons.outlined.Shield
 import com.example.ui.icons.outlined.Storage
 import com.example.ui.icons.outlined.Sync
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import java.text.SimpleDateFormat
+import java.util.Locale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -94,6 +103,8 @@ fun ProjectsScreen(
     onOpenGitHubPush: (projectId: String) -> Unit,
     onOpenGitHubRepos: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
+    onOpenGallery: () -> Unit = {},
     onCopyFeedback: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -121,6 +132,7 @@ fun ProjectsScreen(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    var activeSegment by remember { mutableStateOf(0) } // 0=By you, 1=Recents, 2=Templates
     var showCreateDialog by remember { mutableStateOf(false) }
 
     Box(
@@ -129,25 +141,24 @@ fun ProjectsScreen(
             .background(MaterialTheme.colorScheme.background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header
+            // Top bar with Drawer button (matching AI Studio Apps screen)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.projects_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = "${projects.size} cloud workspace(s)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier.testTag("projects_drawer_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Menu,
+                        contentDescription = "Open navigation menu",
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+                Spacer(Modifier.weight(1f))
                 TextButton(
                     onClick = onOpenGitHubRepos,
                     modifier = Modifier.testTag("projects_sync_github_button"),
@@ -163,16 +174,60 @@ fun ProjectsScreen(
                 )
             }
 
+            // Apps title + segmented pill tabs (By you | Recents | Templates)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "Apps",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(modifier = Modifier.padding(3.dp)) {
+                        listOf("By you", "Recents", "Templates").forEachIndexed { idx, label ->
+                            val selected = activeSegment == idx
+                            Surface(
+                                onClick = {
+                                    if (idx == 2) onOpenGallery() else activeSegment = idx
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                                modifier = Modifier.testTag("apps_segment_${label.lowercase().replace(" ", "_")}"),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search projects…") },
+                placeholder = { Text("Search for an app") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(50),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
             )
 
             when (projectsState) {
@@ -184,12 +239,17 @@ fun ProjectsScreen(
                 is UiDataState.Error -> {
                     EmptyStatePanel(
                         icon = Icons.Outlined.FolderOpen,
-                        title = "Unable to load projects",
+                        title = "Unable to load apps",
                         subtitle = projectsState.message,
                     )
                 }
                 is UiDataState.Success -> {
-                    val filtered = projects.filter {
+                    val baseList = if (activeSegment == 1) {
+                        projects.sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                    } else {
+                        projects
+                    }
+                    val filtered = baseList.filter {
                         searchQuery.isBlank() ||
                             it.name.contains(searchQuery, ignoreCase = true) ||
                             it.description.contains(searchQuery, ignoreCase = true)
@@ -212,7 +272,7 @@ fun ProjectsScreen(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = 10.dp,
+                                top = 8.dp,
                                 bottom = 92.dp,
                             ),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -266,131 +326,171 @@ private fun ProjectCard(
     onPush: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    var showMenu by remember { mutableStateOf(false) }
+    val stack = project.stackEnum()
+    val thumbColors = when (stack) {
+        ProjectStack.ANDROID -> listOf(Color(0xFF1E3A8A), Color(0xFF0F172A))
+        ProjectStack.WEB -> listOf(Color(0xFF065F46), Color(0xFF064E3B))
+        ProjectStack.API -> listOf(Color(0xFF78350F), Color(0xFF451A03))
+        ProjectStack.PROMPT_LAB -> listOf(Color(0xFF581C87), Color(0xFF1E1B4B))
+    }
+    val updatedLabel = remember(project.updatedAt) { formatRelativeTime(project.updatedAt?.toDate()?.time) }
+    val createdLabel = remember(project.createdAt) { formatRelativeTime(project.createdAt?.toDate()?.time) }
+
     Surface(
         onClick = onOpen,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("project_card_${project.id}"),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                // Miniature app preview card thumbnail (matching AI Studio Apps list)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(width = 72.dp, height = 46.dp)
+                        .background(
+                            brush = Brush.linearGradient(thumbColors),
+                            shape = RoundedCornerShape(10.dp),
+                        ),
                 ) {
-                    Text(
-                        text = project.stackEnum().shortLabel.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                if (isolationConfig != null) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = EmeraldSync.copy(alpha = 0.14f),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Shield,
-                                contentDescription = null,
-                                tint = EmeraldSync,
-                                modifier = Modifier.size(11.dp),
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = isolationConfig.summaryBadge(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldSync,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(
-                    text = "${project.fileCount} file(s)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onCoach) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = "Open in AI Coach",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                IconButton(onClick = onPush) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudUpload,
-                        contentDescription = "Push to GitHub",
-                        tint = MaterialTheme.colorScheme.primary,
+                        imageVector = when (stack) {
+                            ProjectStack.ANDROID -> Icons.Outlined.AutoAwesome
+                            ProjectStack.WEB -> Icons.Outlined.Code
+                            ProjectStack.API -> Icons.Outlined.Storage
+                            ProjectStack.PROMPT_LAB -> Icons.Outlined.Description
+                        },
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.88f),
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Delete project",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = project.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                        ) {
+                            Text(
+                                text = stack.shortLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                        if (project.description.isNotBlank()) {
+                            Text(
+                                text = "· ${project.description}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "App actions",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Open in Chat") },
+                            onClick = { showMenu = false; onCoach() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Push to GitHub") },
+                            onClick = { showMenu = false; onPush() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                            onClick = { showMenu = false; onDelete() },
+                        )
+                    }
                 }
             }
-            Text(
-                text = project.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (project.description.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = project.description,
+                    text = "Updated",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = updatedLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            if (isolationConfig != null) {
-                Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "DB: ${isolationConfig.dbNamespace} (separate, safe)",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Created",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = createdLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             if (!project.githubRepoFullName.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Code,
-                        contentDescription = null,
-                        tint = EmeraldSync,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    Icon(Icons.Outlined.Code, contentDescription = null, tint = EmeraldSync, modifier = Modifier.size(13.dp))
                     Text(
                         text = buildString {
                             append(project.githubRepoFullName)
-                            if (!project.githubBranch.isNullOrBlank()) append(" @ ${project.githubBranch}")
-                            if (!project.lastCommitSha.isNullOrBlank()) append(" · ${project.lastCommitSha}")
+                            if (!project.githubBranch.isNullOrBlank()) append(" · ${project.githubBranch}")
                         },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldSync,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else if (isolationConfig != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Outlined.Shield, contentDescription = null, tint = EmeraldSync, modifier = Modifier.size(12.dp))
+                    Text(
+                        text = "Isolated DB: ${isolationConfig.dbNamespace}",
                         style = MaterialTheme.typography.labelSmall,
                         color = EmeraldSync,
                         maxLines = 1,
@@ -399,6 +499,21 @@ private fun ProjectCard(
                 }
             }
         }
+    }
+}
+
+private fun formatRelativeTime(epochMs: Long?): String {
+    if (epochMs == null || epochMs <= 0L) return "Just now"
+    val diffSec = ((System.currentTimeMillis() - epochMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "Just now"
+        diffSec < 3600L -> "${diffSec / 60L} min ago"
+        diffSec < 86400L -> "${diffSec / 3600L}h ago"
+        diffSec < 604800L -> {
+            val days = diffSec / 86400L
+            if (days == 1L) "1 day ago" else "$days days ago"
+        }
+        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(java.util.Date(epochMs))
     }
 }
 

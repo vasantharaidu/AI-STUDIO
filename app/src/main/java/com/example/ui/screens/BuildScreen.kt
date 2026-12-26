@@ -91,9 +91,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -132,6 +134,7 @@ import com.example.ui.components.BuildWaitMiniGameSheet
 import com.example.ui.components.ChatHistorySheet
 import com.example.ui.components.ComposerQuickSheet
 import com.example.ui.components.IdleInputAnimation
+import com.example.ui.components.InlineFrostGameComposer
 import com.example.ui.components.RichMarkdownMessage
 import com.example.ui.components.StudioModelPill
 import com.example.ui.components.idlePromptAnimation
@@ -165,6 +168,8 @@ fun BuildScreen(
     onOpenGitHubTab: () -> Unit = {},
     onOpenBuiltProject: (projectId: String) -> Unit = {},
     onPushBuiltProject: (projectId: String) -> Unit = {},
+    onOpenDrawer: (() -> Unit)? = null,
+    openHistorySignal: Int = 0,
     connectedRepoName: String? = null,
     connectedRepoBranch: String = "main",
     hasUpdateBadge: Boolean = false,
@@ -183,7 +188,26 @@ fun BuildScreen(
     var showGetCodeSheet by remember { mutableStateOf(false) }
     var showCompareSheet by remember { mutableStateOf(false) }
     var showMiniGame by remember { mutableStateOf(false) }
+    var showInlineFrostGame by remember { mutableStateOf(true) }
+    var runElapsedSeconds by remember { mutableIntStateOf(0) }
     var activeArtifact by remember { mutableStateOf<Pair<String, List<ExtractedCodeBlock>>?>(null) }
+
+    LaunchedEffect(openHistorySignal) {
+        if (openHistorySignal > 0) showHistorySheet = true
+    }
+
+    LaunchedEffect(state.isGenerating) {
+        if (state.isGenerating) {
+            runElapsedSeconds = 0
+            showInlineFrostGame = true
+            while (true) {
+                delay(1000L)
+                runElapsedSeconds++
+            }
+        } else {
+            runElapsedSeconds = 0
+        }
+    }
     var idleAnimMode by remember(context) { mutableStateOf(loadIdleInputAnimation(context)) }
     var editingBubble by remember { mutableStateOf<ChatBubbleItem?>(null) }
     var pendingCodeBlock by remember { mutableStateOf<ExtractedCodeBlock?>(null) }
@@ -319,12 +343,12 @@ fun BuildScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     IconButton(
-                        onClick = { showHistorySheet = true },
+                        onClick = { onOpenDrawer?.invoke() ?: run { showHistorySheet = true } },
                         modifier = Modifier.testTag("sessions_history_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Menu,
-                            contentDescription = "Open chats & history",
+                            contentDescription = "Open navigation menu",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -611,6 +635,8 @@ fun BuildScreen(
                             bubble = bubble,
                             isLastModel = isLastModel,
                             isSpeaking = speakingBubbleId == bubble.id,
+                            runElapsedSeconds = if (bubble.isStreaming) runElapsedSeconds else 0,
+                            onOpenInlineGame = { showInlineFrostGame = true },
                             onToggleSpeak = {
                                 if (!ttsReady) {
                                     viewModel.showMessage("Read aloud is initializing…")
@@ -847,6 +873,15 @@ fun BuildScreen(
                     }
                 }
 
+                // Inline Winter Frost Ice-Rink Game inside the composer pill while running (matches screenshot!)
+                if (state.isGenerating && showInlineFrostGame) {
+                    InlineFrostGameComposer(
+                        isRunning = true,
+                        elapsedSeconds = runElapsedSeconds,
+                        onDismiss = { showInlineFrostGame = false },
+                        onStopGeneration = { viewModel.stopGeneration() },
+                    )
+                } else {
                 // Floating Pill Composer (ChatGPT / Claude signature feel)
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -956,6 +991,7 @@ fun BuildScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1188,6 +1224,8 @@ private fun ChatBubbleCard(
     bubble: ChatBubbleItem,
     isLastModel: Boolean = false,
     isSpeaking: Boolean = false,
+    runElapsedSeconds: Int = 0,
+    onOpenInlineGame: () -> Unit = {},
     onToggleSpeak: () -> Unit = {},
     onOpenArtifact: (title: String, blocks: List<ExtractedCodeBlock>) -> Unit = { _, _ -> },
     onCopyAll: () -> Unit,
@@ -1226,9 +1264,26 @@ private fun ChatBubbleCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (bubble.latencyMs > 0L) {
+                if (bubble.isStreaming) {
                     Text(
-                        text = "· ${String.format("%.1fs", bubble.latencyMs / 1000f)}",
+                        text = "· Running for ${runElapsedSeconds}s",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    IconButton(
+                        onClick = onOpenInlineGame,
+                        modifier = Modifier.testTag("bubble_open_frost_game_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = "Play frost mini-game while running",
+                            tint = CyanSpark,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                } else if (bubble.latencyMs > 0L) {
+                    Text(
+                        text = "· Ran for ${String.format("%.0fs", (bubble.latencyMs / 1000f).coerceAtLeast(1f))}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                     )
@@ -1291,7 +1346,7 @@ private fun ChatBubbleCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = "Thinking…",
+                                text = "Tinkering…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -33,7 +33,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 enum class IdleInputAnimation(val label: String, val isAuto: Boolean = false) {
-    AUTO_CYCLE("Auto Cycle (All 10)", isAuto = true),
+    AUTO_CYCLE("Auto Cycle (All 11)", isAuto = true),
+    WINTER_FROST("Winter Frost"),
     AURORA_WAVE("Aurora Wave"),
     NEON_PULSE("Neon Pulse"),
     STARLIGHT_SHIMMER("Starlight Shimmer"),
@@ -185,6 +186,88 @@ fun Modifier.idlePromptAnimation(
         val strokePx = 1.6.dp.toPx()
 
         when (animation) {
+            IdleInputAnimation.WINTER_FROST -> {
+                val iceBlue = Color(0xFF93C5FD)
+                val glacier = Color(0xFFDBEAFE)
+                // Soft frosty inner rim vignette
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            iceBlue.copy(alpha = 0.22f + 0.08f * b),
+                            Color.Transparent,
+                            glacier.copy(alpha = 0.18f + 0.08f * b),
+                        ),
+                    ),
+                    cornerRadius = cr,
+                )
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            glacier.copy(alpha = 0.85f),
+                            iceBlue.copy(alpha = 0.55f + 0.25f * b),
+                            Color(0xFF60A5FA).copy(alpha = 0.8f),
+                            glacier.copy(alpha = 0.85f),
+                        ),
+                    ),
+                    cornerRadius = cr,
+                    style = Stroke(width = strokePx * 1.25f),
+                )
+                // Corner frost fern/crystal branches (left & right corners)
+                val branchLen = 11.dp.toPx()
+                val corners = listOf(
+                    Triple(Offset(14.dp.toPx(), 10.dp.toPx()), 0f, 1f),
+                    Triple(Offset(size.width - 14.dp.toPx(), 10.dp.toPx()), PI.toFloat(), 1f),
+                    Triple(Offset(14.dp.toPx(), size.height - 10.dp.toPx()), 0f, -1f),
+                    Triple(Offset(size.width - 14.dp.toPx(), size.height - 10.dp.toPx()), PI.toFloat(), -1f),
+                )
+                for ((origin, baseAngle, yFlip) in corners) {
+                    val alpha = 0.42f + 0.28f * b
+                    for (arm in 0..2) {
+                        val ang = baseAngle + (arm * 0.55f - 0.35f) * yFlip
+                        val tip = Offset(
+                            origin.x + cos(ang) * branchLen,
+                            origin.y + sin(ang) * branchLen,
+                        )
+                        drawLine(
+                            color = glacier.copy(alpha = alpha),
+                            start = origin,
+                            end = tip,
+                            strokeWidth = 1.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                        val mid = Offset((origin.x + tip.x) * 0.55f, (origin.y + tip.y) * 0.55f)
+                        val twigLen = branchLen * 0.42f
+                        drawLine(
+                            color = iceBlue.copy(alpha = alpha),
+                            start = mid,
+                            end = Offset(mid.x + cos(ang + 0.7f) * twigLen, mid.y + sin(ang + 0.7f) * twigLen),
+                            strokeWidth = 0.9.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = iceBlue.copy(alpha = alpha),
+                            start = mid,
+                            end = Offset(mid.x + cos(ang - 0.7f) * twigLen, mid.y + sin(ang - 0.7f) * twigLen),
+                            strokeWidth = 0.9.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+                // Drifting micro snow crystals
+                for (i in 0 until 7) {
+                    val seed = i * 0.143f
+                    val sx = ((seed + sin((p + seed) * 2 * PI).toFloat() * 0.03f) * size.width)
+                        .coerceIn(10f, size.width - 10f)
+                    val sy = (((p + seed * 1.7f) % 1f) * size.height)
+                    val flakeAlpha = (0.35f + 0.4f * sin((p * 2 + seed) * PI).toFloat().coerceAtLeast(0f))
+                    drawCircle(
+                        color = Color.White.copy(alpha = flakeAlpha),
+                        radius = (1.1f + (i % 3) * 0.45f).dp.toPx(),
+                        center = Offset(sx, sy),
+                    )
+                }
+            }
+
             IdleInputAnimation.AURORA_WAVE -> {
                 val shift = p * size.width * 2f
                 drawRoundRect(
