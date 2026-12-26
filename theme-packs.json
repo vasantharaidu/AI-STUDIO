@@ -1,0 +1,137 @@
+{
+  "catalogVersion": "2026.12",
+  "packs": [
+    {
+      "id": "tp_obsidian",
+      "name": "Obsidian Studio",
+      "version": "v1.3",
+      "tagline": "Developer obsidian with electric cyan & indigo",
+      "fontPairing": "Space Grotesk + JetBrains Mono",
+      "primaryHex": "#38BDF8",
+      "secondaryHex": "#818CF8",
+      "backgroundHex": "#090E1A",
+      "surfaceHex": "#152036"
+    },
+    {
+      "id": "tp_aurora",
+      "name": "Aurora Glass",
+      "version": "v1.2",
+      "tagline": "Northern emerald glow over deep pine slate",
+      "fontPairing": "Plus Jakarta Sans + Inter",
+      "primaryHex": "#34D399",
+      "secondaryHex": "#2DD4BF",
+      "backgroundHex": "#061412",
+      "surfaceHex": "#102824"
+    },
+    {
+      "id": "tp_solar",
+      "name": "Solar Sunset",
+      "version": "v1.1",
+      "tagline": "Warm ember orange paired with crisp rose coral",
+      "fontPairing": "Outfit + DM Sans",
+      "primaryHex": "#FB923C",
+      "secondaryHex": "#F43F5E",
+      "backgroundHex": "#160D0B",
+      "surfaceHex": "#261713"
+    },
+    {
+      "id": "tp_cyber",
+      "name": "Cyber Neon",
+      "version": "v1.2",
+      "tagline": "High-energy magenta & electric cyan dark UI",
+      "fontPairing": "Syne + JetBrains Mono",
+      "primaryHex": "#22D3EE",
+      "secondaryHex": "#E879F9",
+      "backgroundHex": "#0B0816",
+      "surfaceHex": "#1A1330"
+    },
+    {
+      "id": "tp_arctic",
+      "name": "Arctic Minimal",
+      "version": "v1.1",
+      "tagline": "Crisp glacier blue & icy neutral clarity",
+      "fontPairing": "Manrope + Inter",
+      "primaryHex": "#60A5FA",
+      "secondaryHex": "#38BDF8",
+      "backgroundHex": "#0A1220",
+      "surfaceHex": "#16243A"
+    },
+    {
+      "id": "tp_gold",
+      "name": "Midnight Gold",
+      "version": "v1.2",
+      "tagline": "Luxury fintech charcoal with brushed champagne gold",
+      "fontPairing": "Playfair Display + Inter",
+      "primaryHex": "#FBBF24",
+      "secondaryHex": "#D97706",
+      "backgroundHex": "#0D0D0D",
+      "surfaceHex": "#1E1B16"
+    },
+    {
+      "id": "tp_sakura",
+      "name": "Sakura Atelier",
+      "version": "v1.0",
+      "tagline": "Soft blossom pink & plum ink on velvety night",
+      "fontPairing": "Sora + Nunito Sans",
+      "primaryHex": "#F472B6",
+      "secondaryHex": "#C084FC",
+      "backgroundHex": "#140D16",
+      "surfaceHex": "#251829"
+    },
+    {
+      "id": "tp_oceanic",
+      "name": "Oceanic Depth",
+      "version": "v1.1",
+      "tagline": "Deep marine abyss with bioluminescent teal",
+      "fontPairing": "DM Sans + Roboto Mono",
+      "primaryHex": "#0EA5E9",
+      "secondaryHex": "#14B8A6",
+      "backgroundHex": "#06121E",
+      "surfaceHex": "#0F2438"
+    },
+    {
+      "id": "tp_emerald_term",
+      "name": "Emerald Terminal",
+      "version": "v1.2",
+      "tagline": "Hacker-inspired phosphor green & matte carbon",
+      "fontPairing": "JetBrains Mono + Inter",
+      "primaryHex": "#10B981",
+      "secondaryHex": "#84CC16",
+      "backgroundHex": "#07100B",
+      "surfaceHex": "#112219"
+    },
+    {
+      "id": "tp_sandstone",
+      "name": "Sandstone Editorial",
+      "version": "v1.0",
+      "tagline": "Warm literary terracotta & cream paper dark accents",
+      "fontPairing": "Newsreader + Work Sans",
+      "primaryHex": "#E07A5F",
+      "secondaryHex": "#F2CC8F",
+      "backgroundHex": "#1A1412",
+      "surfaceHex": "#2C221E"
+    },
+    {
+      "id": "tp_violet_pulse",
+      "name": "Violet Pulse",
+      "version": "v1.1",
+      "tagline": "Bold royal violet & electric lime highlights",
+      "fontPairing": "Clash Display + Inter",
+      "primaryHex": "#A78BFA",
+      "secondaryHex": "#A3E635",
+      "backgroundHex": "#0F0C1B",
+      "surfaceHex": "#1F1936"
+    },
+    {
+      "id": "tp_slate_pro",
+      "name": "Slate Enterprise",
+      "version": "v1.2",
+      "tagline": "Clean B2B cobalt & neutral steel hierarchy",
+      "fontPairing": "Inter + IBM Plex Mono",
+      "primaryHex": "#3B82F6",
+      "secondaryHex": "#64748B",
+      "backgroundHex": "#0B1120",
+      "surfaceHex": "#1E293B"
+    }
+  ]
+}
