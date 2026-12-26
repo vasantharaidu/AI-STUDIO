@@ -71,6 +71,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ui.components.arcade.ArcadeCategory
 import com.example.ui.components.arcade.ArcadeGame
 import com.example.ui.components.arcade.ArcadeHudState
+import com.example.ui.components.arcade.PubgMultiplayerGame
 import com.example.ui.components.arcade.BunkerDefenseGame
 import com.example.ui.components.arcade.CyberCorridorFpsGame
 import com.example.ui.components.arcade.CyberRunner3DGame
@@ -418,6 +419,7 @@ fun BuildWaitMiniGameSheet(
                     ArcadeGame.JET_DOGFIGHT -> HorizonDogfightGame(isPlaying, resetSignal, ::handleHudUpdate)
                     ArcadeGame.CYBER_RUNNER -> CyberRunner3DGame(isPlaying, resetSignal, ::handleHudUpdate)
                     ArcadeGame.ORBITAL_SLINGSHOT -> GravitySlingshotGame(isPlaying, resetSignal, ::handleHudUpdate)
+                    ArcadeGame.PUBG_1V1_MULTIPLAYER -> PubgMultiplayerGame(isPlaying, resetSignal, ::handleHudUpdate)
                 }
 
                 // Pause / Auto-Paused / Game Over Overlay

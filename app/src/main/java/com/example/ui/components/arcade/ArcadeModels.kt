@@ -117,6 +117,14 @@ enum class ArcadeGame(
         controlHint = "Drag anywhere to aim arc & release to fire",
         accent = RoseError,
     ),
+    PUBG_1V1_MULTIPLAYER(
+        id = "pubg_1v1_multiplayer",
+        title = "PUBG 2P 1v1 Battle Arena",
+        category = ArcadeCategory.SHOOTER,
+        subtitle = "Real-time 2-player multiplayer battle arena with loot drops & gunfights",
+        controlHint = "Left drag: Move · Right drag: Aim & Fire · Tap Medkit",
+        accent = AmberThink,
+    ),
 }
 
 data class ArcadeHudState(
