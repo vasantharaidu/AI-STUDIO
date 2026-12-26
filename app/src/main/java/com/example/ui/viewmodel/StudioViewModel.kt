@@ -608,24 +608,32 @@ class StudioViewModel(
             isolationStore.recordActivity(userId, basePrompt)
         }
 
-        // Inject strict DB isolation context when linked to a specific app + Build App mode + smart token saver
-        val isBuildAppMode = state.composerMode == StudioComposerMode.BUILD_APP &&
-            !state.selectedModel.isImageModel &&
-            state.outputMode == OutputMode.TEXT
+        // Auto-detect whether the user wants a conversational answer or a real app/repo build
+        val canBuildFiles = !state.selectedModel.isImageModel && state.outputMode == OutputMode.TEXT
+        val autoDetectedBuild = state.composerMode == StudioComposerMode.AUTO &&
+            canBuildFiles &&
+            detectBuildIntent(basePrompt)
+        val isBuildAppMode = canBuildFiles && (
+            state.composerMode == StudioComposerMode.BUILD_APP || autoDetectedBuild
+        )
         val linkedProject = (projectsState.value as? UiDataState.Success)?.data
             ?.firstOrNull { it.id == state.activeProjectId }
         val effectiveSystemInstruction = buildString {
-            if (isBuildAppMode) {
-                append(
-                    "You are an autonomous mobile & web app builder working exactly like Google AI Studio Build. " +
-                        "Do NOT just write a prompt, tutorial, or vague plan — immediately BUILD the complete, working app source files requested by the user.\n" +
-                        "Output format rules:\n" +
+            when {
+                isBuildAppMode -> append(
+                    "You are an expert AI coding & app-building assistant (like Claude Artifacts & Google AI Studio Build). " +
+                        "Immediately create or edit the complete, working files requested — no placeholders, TODOs, or filler.\n" +
+                        "Output rules:\n" +
                         "1. Start line 1 with: `APP_NAME: <Short 2-4 Word Name>`\n" +
-                        "2. Follow with at most 2 concise sentences summarizing what you built.\n" +
-                        "3. Output complete, compile-ready source files inside fenced markdown code blocks. " +
-                        "The FIRST line inside EVERY code block MUST be the file path comment (e.g. `// src/MainScreen.kt` or `// src/App.tsx` or `<!-- index.html -->`).\n" +
-                        "4. Never output placeholders, TODO stubs, or repetitive clarifying questions — pick the smartest defaults and build on the first pass.\n" +
-                        "5. Default to Kotlin + Jetpack Compose + Material 3 unless the user requests web/API/another stack."
+                        "2. Write 1–2 concise sentences explaining what you built or changed.\n" +
+                        "3. Put every complete source file in its own fenced markdown code block with its exact file path on line 1 (e.g. `// src/App.kt` or `<!-- index.html -->`).\n" +
+                        "4. For web/HTML apps, output a single self-contained `index.html` with inline CSS/JS when possible so it previews live right inside the app.\n" +
+                        "5. Default to Kotlin + Jetpack Compose + Material 3 unless the user asks for web/HTML/API/another stack."
+                )
+                state.composerMode == StudioComposerMode.AUTO -> append(
+                    "You are Studio Mobile, a sharp, helpful AI assistant (like ChatGPT & Claude). " +
+                        "Answer naturally, clearly, and concisely with clean markdown. " +
+                        "If the user asks for code, a web page, or a document, wrap it cleanly in fenced code blocks with the filename on line 1 so it becomes an interactive Artifact."
                 )
             }
             if (state.systemInstruction.isNotBlank()) {
@@ -965,6 +973,7 @@ class StudioViewModel(
                                         },
                                     )
                                 }
+                                autoSaveActiveSession()
                             } else {
                                 _buildState.update { cur ->
                                     cur.copy(
@@ -987,6 +996,7 @@ class StudioViewModel(
                                         },
                                     )
                                 }
+                                if (!emptyErr) autoSaveActiveSession()
                             }
                         }
                     }
@@ -1040,6 +1050,22 @@ class StudioViewModel(
                 },
             )
         }
+    }
+
+    private fun detectBuildIntent(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val hasFileRef = Regex("""\b[\w-]+\.(kt|kts|xml|tsx|jsx|ts|js|html|css|py|go|sql|json)\b""").containsMatchIn(lower)
+        if (hasFileRef) return true
+        val strongPhrases = listOf(
+            "build an app", "build app", "create an app", "create app", "make an app", "make app",
+            "build a web", "build website", "create a web", "create website", "make a website",
+            "landing page", "dashboard", "calculator app", "todo app", "portfolio site",
+            "html page", "single html", "web app", "android app", "compose screen",
+            "edit the repo", "update the repo", "fix the bug in", "fix bug in", "commit this",
+            "add a feature", "add feature", "refactor ", "implement ", "generate files",
+            "scaffold", "create a game", "make a game", "build a game",
+        )
+        return strongPhrases.any { lower.contains(it) }
     }
 
     private fun detectProjectStack(prompt: String, blocks: List<ExtractedCodeBlock>): ProjectStack {
@@ -1511,6 +1537,38 @@ class StudioViewModel(
                 }
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "Failed to save session")
+            }
+        }
+    }
+
+    private fun autoSaveActiveSession() {
+        val state = _buildState.value
+        val validMessages = state.messages.filter { !it.isError && !it.isStreaming && it.text.isNotBlank() }
+        if (validMessages.size < 2) return
+        val sessionMsgs = validMessages.map {
+            SessionMessage(
+                role = it.role,
+                text = it.text,
+                modelName = it.modelId,
+                hasImage = it.hasImage,
+                latencyMs = it.latencyMs,
+            )
+        }
+        viewModelScope.launch {
+            repository.saveSessionWithMessages(
+                sessionId = state.activeSessionId,
+                projectId = state.activeProjectId,
+                title = state.sessionTitle.ifBlank { "New Chat" },
+                modelName = state.selectedModel.modelId,
+                thinkingOption = state.thinkingOption,
+                systemInstruction = state.systemInstruction,
+                temperature = state.temperature.toDouble(),
+                outputMode = state.outputMode,
+                messages = sessionMsgs,
+            ).onSuccess { savedId ->
+                _buildState.update { cur ->
+                    if (cur.activeSessionId.isNullOrBlank()) cur.copy(activeSessionId = savedId) else cur
+                }
             }
         }
     }

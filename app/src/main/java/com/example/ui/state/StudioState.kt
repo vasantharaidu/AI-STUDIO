@@ -43,7 +43,8 @@ data class AttachedFile(
 )
 
 enum class StudioComposerMode(val label: String) {
-    BUILD_APP("Build App"),
+    AUTO("Auto"),
+    BUILD_APP("Build"),
     CHAT("Chat"),
 }
 
@@ -98,7 +99,7 @@ data class BuildUiState(
     val activeSessionId: String? = null,
     val activeProjectId: String? = null,
     val sessionTitle: String = "New Session",
-    val composerMode: StudioComposerMode = StudioComposerMode.BUILD_APP,
+    val composerMode: StudioComposerMode = StudioComposerMode.AUTO,
     val repoModeEnabled: Boolean = true,
     val autoCommitRepo: Boolean = false,
     val buildStepLabel: String? = null,

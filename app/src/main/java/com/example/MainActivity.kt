@@ -497,6 +497,11 @@ private fun StudioShell(
                                     promptsInitialSubTab = subTab
                                     activeTab = StudioTab.PROMPTS
                                 },
+                                onOpenProjectsTab = { activeTab = StudioTab.PROJECTS },
+                                onOpenGitHubTab = {
+                                    gitHubInitialSubTab = 0
+                                    activeTab = StudioTab.GITHUB
+                                },
                                 onOpenBuiltProject = { projId ->
                                     studioViewModel.selectProject(projId)
                                     activeTab = StudioTab.PROJECTS

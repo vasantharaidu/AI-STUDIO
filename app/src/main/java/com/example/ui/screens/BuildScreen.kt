@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +37,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Menu
 import com.example.ui.icons.outlined.AddComment
 import com.example.ui.icons.outlined.AttachFile
 import com.example.ui.icons.outlined.AutoAwesome
@@ -52,6 +56,7 @@ import com.example.ui.icons.outlined.Link
 import com.example.ui.icons.outlined.Mic
 import com.example.ui.icons.outlined.OpenInNew
 import com.example.ui.icons.outlined.Palette
+import com.example.ui.icons.outlined.PlayCircle
 import com.example.ui.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import com.example.ui.icons.outlined.Save
@@ -62,7 +67,10 @@ import com.example.ui.icons.outlined.Stop
 import com.example.ui.icons.outlined.Storage
 import com.example.ui.icons.outlined.Tune
 import com.example.ui.icons.outlined.Verified
+import com.example.ui.icons.outlined.Visibility
 import com.example.ui.icons.outlined.Widgets
+import androidx.compose.runtime.DisposableEffect
+import java.util.Locale
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.OutlinedButton
@@ -114,9 +122,12 @@ import com.example.data.model.StudioProject
 import com.example.ui.theme.EmeraldSync
 import com.example.data.repository.StarterCatalog
 import androidx.compose.material.icons.outlined.PlayArrow
+import com.example.ui.components.ArtifactPreviewSheet
 import com.example.ui.components.AvatarActionButton
 import com.example.ui.components.BuildGameStatus
 import com.example.ui.components.BuildWaitMiniGameSheet
+import com.example.ui.components.ChatHistorySheet
+import com.example.ui.components.ComposerQuickSheet
 import com.example.ui.components.IdleInputAnimation
 import com.example.ui.components.RichMarkdownMessage
 import com.example.ui.components.StudioModelPill
@@ -147,6 +158,8 @@ fun BuildScreen(
     viewModel: StudioViewModel,
     onOpenSettings: () -> Unit,
     onOpenStudioHub: (subTab: Int) -> Unit = {},
+    onOpenProjectsTab: () -> Unit = {},
+    onOpenGitHubTab: () -> Unit = {},
     onOpenBuiltProject: (projectId: String) -> Unit = {},
     onPushBuiltProject: (projectId: String) -> Unit = {},
     connectedRepoName: String? = null,
@@ -161,22 +174,54 @@ fun BuildScreen(
 
     var showModelSheet by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
+    var showQuickSheet by remember { mutableStateOf(false) }
     var showRunSettingsSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showGetCodeSheet by remember { mutableStateOf(false) }
     var showCompareSheet by remember { mutableStateOf(false) }
     var showMiniGame by remember { mutableStateOf(false) }
+    var activeArtifact by remember { mutableStateOf<Pair<String, List<ExtractedCodeBlock>>?>(null) }
     var idleAnimMode by remember(context) { mutableStateOf(loadIdleInputAnimation(context)) }
     var editingBubble by remember { mutableStateOf<ChatBubbleItem?>(null) }
     var pendingCodeBlock by remember { mutableStateOf<ExtractedCodeBlock?>(null) }
     var pendingSaveAllBlocks by remember { mutableStateOf<List<ExtractedCodeBlock>?>(null) }
 
+    // On-device Read Aloud (TextToSpeech) — zero extra APK size
+    var speakingBubbleId by remember { mutableStateOf<String?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
+    val tts = remember(context) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine?.language = Locale.getDefault()
+                ttsReady = true
+            }
+        }
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) {
+                if (speakingBubbleId == utteranceId) speakingBubbleId = null
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                if (speakingBubbleId == utteranceId) speakingBubbleId = null
+            }
+        })
+        engine
+    }
+    DisposableEffect(tts) {
+        onDispose {
+            tts.stop()
+            tts.shutdown()
+        }
+    }
+
     val isComposerIdle = state.promptDraft.isBlank() && !state.isGenerating
     val activeIdleAnim = rememberActiveIdleAnimation(selectedMode = idleAnimMode, isIdle = isComposerIdle)
-    val defaultComposerHint = if (state.composerMode == StudioComposerMode.BUILD_APP) {
-        "Describe the app to build…"
-    } else {
-        stringResource(R.string.build_prompt_hint)
+    val defaultComposerHint = when (state.composerMode) {
+        StudioComposerMode.BUILD_APP -> "Describe the app to build…"
+        StudioComposerMode.CHAT -> "Message Studio Mobile…"
+        StudioComposerMode.AUTO -> "Ask anything or build an app…"
     }
     val idleHintText = rememberIdleHintText(
         activeAnimation = activeIdleAnim,
@@ -260,52 +305,45 @@ fun BuildScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        // Compact Mobile AI Studio Top Bar
+        // Sleek ChatGPT / Claude-style Single-Row Top Bar
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.background,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    IconButton(
+                        onClick = { showHistorySheet = true },
+                        modifier = Modifier.testTag("sessions_history_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Menu,
+                            contentDescription = "Open chats & history",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
                     StudioModelPill(
                         model = state.selectedModel,
                         thinkingOption = state.thinkingOption,
                         onClick = { showModelSheet = true },
                     )
                     Spacer(Modifier.weight(1f))
-                    IconButton(
-                        onClick = { showToolsSheet = true },
-                        modifier = Modifier.testTag("build_tools_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Widgets,
-                            contentDescription = "Studio tools",
-                            tint = if (
-                                state.outputMode == OutputMode.JSON ||
-                                state.enableGoogleSearch ||
-                                state.enableUrlContext ||
-                                state.enableCodeExecution
-                            ) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                    IconButton(
-                        onClick = { showHistorySheet = true },
-                        modifier = Modifier.testTag("sessions_history_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.History,
-                            contentDescription = "Saved sessions",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (state.messages.isNotEmpty()) {
+                        IconButton(
+                            onClick = { viewModel.startNewSession() },
+                            modifier = Modifier.testTag("new_session_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AddComment,
+                                contentDescription = stringResource(R.string.build_new_session),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                     if (hasUpdateBadge) {
                         BadgedBox(badge = { Badge() }) {
@@ -324,100 +362,71 @@ fun BuildScreen(
                     }
                 }
 
-                // Active session / mode strip
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 4.dp, end = 4.dp, bottom = 2.dp),
-                ) {
-                    if (state.outputMode == OutputMode.JSON) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DataObject,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "JSON · ${state.schemaFields.size} fields",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
+                // Quiet contextual pills (only shown when actively linked/enabled)
+                val linkedApp = projects.firstOrNull { it.id == state.activeProjectId }
+                val hasActiveContext = linkedApp != null || state.outputMode == OutputMode.JSON ||
+                    (!connectedRepoName.isNullOrBlank() && state.repoModeEnabled && state.composerMode != StudioComposerMode.CHAT)
+                if (hasActiveContext) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (!connectedRepoName.isNullOrBlank() && state.repoModeEnabled && state.composerMode != StudioComposerMode.CHAT) {
+                            item {
+                                Surface(
+                                    onClick = { showQuickSheet = true },
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    ) {
+                                        Icon(Icons.Outlined.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(12.dp))
+                                        Text(
+                                            text = "${connectedRepoName.substringAfterLast('/')} · $connectedRepoBranch",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                    val linkedApp = projects.firstOrNull { it.id == state.activeProjectId }
-                    if (linkedApp != null) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = EmeraldSync.copy(alpha = 0.14f),
-                        ) {
-                            Text(
-                                text = "Linked: ${linkedApp.name}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldSync,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
+                        if (linkedApp != null) {
+                            item {
+                                Surface(
+                                    onClick = { showToolsSheet = true },
+                                    shape = RoundedCornerShape(50),
+                                    color = EmeraldSync.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        text = "App: ${linkedApp.name}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldSync,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
                         }
-                    }
-                    Text(
-                        text = state.sessionTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (state.messages.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                val md = StudioCodeExporter.formatSessionAsMarkdown(
-                                    title = state.sessionTitle,
-                                    modelBadge = state.selectedModel.shortBadge,
-                                    messages = state.messages,
-                                )
-                                sharePlainText(state.sessionTitle, md)
-                            },
-                            modifier = Modifier.testTag("export_session_md_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Share,
-                                contentDescription = "Export session as Markdown",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        TextButton(
-                            onClick = { viewModel.saveCurrentSession() },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.testTag("save_session_button"),
-                        ) {
-                            Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Save", style = MaterialTheme.typography.labelLarge)
-                        }
-                        IconButton(
-                            onClick = { viewModel.startNewSession() },
-                            modifier = Modifier.testTag("new_session_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AddComment,
-                                contentDescription = stringResource(R.string.build_new_session),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
-                            )
+                        if (state.outputMode == OutputMode.JSON) {
+                            item {
+                                Surface(
+                                    onClick = { showRunSettingsSheet = true },
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        text = "JSON · ${state.schemaFields.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -507,91 +516,81 @@ fun BuildScreen(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(28.dp),
                         )
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
                     Text(
-                        text = if (state.composerMode == StudioComposerMode.BUILD_APP) {
-                            "What app should we build?"
-                        } else {
-                            stringResource(R.string.build_empty_title)
+                        text = when (state.composerMode) {
+                            StudioComposerMode.BUILD_APP -> "What should we build?"
+                            StudioComposerMode.CHAT -> "Let's talk"
+                            StudioComposerMode.AUTO -> "How can I help?"
                         },
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = when {
-                            state.composerMode == StudioComposerMode.BUILD_APP ->
-                                "Type an app idea — Studio Mobile generates full project files, saves them to Projects, and readies them for GitHub APK build."
-                            state.tokenSaverEnabled ->
-                                "Clean chat mode · Smart Token Saver keeps answers sharp & minimal."
-                            else ->
-                                stringResource(R.string.build_empty_subtitle)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "Chat naturally, share files, or ask me to build & preview an app.",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(16.dp))
-                    // Compact Chat Action Bar (details live neatly in Tools sheet)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = false,
-                            onClick = { showToolsSheet = true },
-                            leadingIcon = { Icon(Icons.Outlined.Widgets, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Tools & Coach") },
-                            modifier = Modifier.testTag("empty_open_tools_chip"),
-                        )
-                        FilterChip(
-                            selected = false,
-                            onClick = { showCompareSheet = true },
-                            leadingIcon = { Icon(Icons.Outlined.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Compare") },
-                            modifier = Modifier.testTag("empty_compare_chip"),
-                        )
-                        FilterChip(
-                            selected = false,
-                            onClick = { showGetCodeSheet = true },
-                            leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Get Code") },
-                            modifier = Modifier.testTag("empty_get_code_chip"),
+                    Spacer(Modifier.height(22.dp))
+                    val starters = remember {
+                        listOf(
+                            Triple("Build a web app", "Create a single-file interactive habit tracker web app in HTML with dark mode and localStorage.", Icons.Outlined.RocketLaunch),
+                            Triple("Write & edit code", "Write a clean Kotlin Compose stopwatch card with start, pause, and reset.", Icons.Outlined.Code),
+                            Triple("Research & explain", "Explain how Firebase App Check protects my Android app in 5 simple bullets.", Icons.Outlined.Public),
+                            Triple("Plan a project", "Give me a clean 4-step launch plan for an indie Android utility app.", Icons.Outlined.Forum),
                         )
                     }
-                    Spacer(Modifier.height(18.dp))
-                    // Minimal starter prompts (clean 2x2 grid)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Column(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        StarterCatalog.quickPrompts.take(4).forEach { (title, prompt) ->
-                            Surface(
-                                onClick = { viewModel.sendPrompt(prompt) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth(0.48f),
+                        starters.chunked(2).forEach { pair ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                                )
+                                pair.forEach { (title, prompt, icon) ->
+                                    Surface(
+                                        onClick = { viewModel.sendPrompt(prompt) },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("starter_card_${title.lowercase().replace(" ", "_")}"),
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(14.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -599,13 +598,36 @@ fun BuildScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(state.messages, key = { it.id }) { bubble ->
+                        val isLastModel = bubble.id == state.messages.lastOrNull { it.role == "model" }?.id
                         ChatBubbleCard(
                             bubble = bubble,
+                            isLastModel = isLastModel,
+                            isSpeaking = speakingBubbleId == bubble.id,
+                            onToggleSpeak = {
+                                if (!ttsReady) {
+                                    viewModel.showMessage("Read aloud is initializing…")
+                                    return@ChatBubbleCard
+                                }
+                                if (speakingBubbleId == bubble.id) {
+                                    tts.stop()
+                                    speakingBubbleId = null
+                                } else {
+                                    val cleanSpeech = bubble.text
+                                        .replace(Regex("```[\\s\\S]*?```"), "Code block available in the artifact viewer.")
+                                        .replace(Regex("[#*_`>]"), "")
+                                        .take(3500)
+                                    speakingBubbleId = bubble.id
+                                    tts.speak(cleanSpeech, TextToSpeech.QUEUE_FLUSH, null, bubble.id)
+                                }
+                            },
+                            onOpenArtifact = { title, blocks ->
+                                activeArtifact = title to blocks
+                            },
                             onCopyAll = {
                                 clipboard.setText(AnnotatedString(bubble.text))
                                 viewModel.showMessage("Copied to clipboard")
@@ -747,302 +769,241 @@ fun BuildScreen(
                     }
                 }
 
-                // Mode Toggle + Smart Suggestions & Auto-Prompt Strip
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
-                ) {
-                    item {
-                        FilterChip(
-                            selected = state.composerMode == StudioComposerMode.BUILD_APP,
-                            onClick = { viewModel.setComposerMode(StudioComposerMode.BUILD_APP) },
-                            enabled = !state.isGenerating,
-                            leadingIcon = {
-                                Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = { Text("Build App") },
-                            modifier = Modifier.testTag("composer_mode_build_chip"),
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.composerMode == StudioComposerMode.CHAT,
-                            onClick = { viewModel.setComposerMode(StudioComposerMode.CHAT) },
-                            enabled = !state.isGenerating,
-                            leadingIcon = {
-                                Icon(Icons.Outlined.Forum, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = { Text("Chat") },
-                            modifier = Modifier.testTag("composer_mode_chat_chip"),
-                        )
-                    }
-                    if (!connectedRepoName.isNullOrBlank() && state.composerMode == StudioComposerMode.BUILD_APP) {
-                        val shortRepo = connectedRepoName.substringAfterLast('/')
-                        item {
-                            FilterChip(
-                                selected = state.repoModeEnabled,
-                                onClick = { viewModel.toggleRepoMode() },
-                                enabled = !state.isGenerating,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Code,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                },
-                                label = { Text("Repo: $shortRepo · $connectedRepoBranch", maxLines = 1) },
-                                modifier = Modifier.testTag("composer_repo_mode_chip"),
-                            )
-                        }
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.isEnhancingPrompt,
-                            onClick = { viewModel.enhancePromptDraft() },
-                            enabled = !state.isGenerating && !state.isEnhancingPrompt,
-                            leadingIcon = {
-                                if (state.isEnhancingPrompt) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                                } else {
-                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = when {
-                                        state.isEnhancingPrompt -> "Enhancing…"
-                                        state.promptDraft.isBlank() -> "Auto-Prompt"
-                                        else -> "Enhance"
-                                    },
-                                )
-                            },
-                            modifier = Modifier.testTag("smart_auto_prompt_chip"),
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.enableGoogleSearch,
-                            onClick = { viewModel.toggleGoogleSearch() },
-                            enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
-                            leadingIcon = { Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = { Text("Search") },
-                            modifier = Modifier.testTag("composer_search_chip"),
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.enableUrlContext,
-                            onClick = { viewModel.toggleUrlContext() },
-                            enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
-                            leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = { Text("URL") },
-                            modifier = Modifier.testTag("composer_url_chip"),
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.enableCodeExecution,
-                            onClick = { viewModel.toggleCodeExecution() },
-                            enabled = state.outputMode == OutputMode.TEXT && !state.selectedModel.isImageModel,
-                            leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = { Text("Code") },
-                            modifier = Modifier.testTag("composer_code_chip"),
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.tokenSaverEnabled,
-                            onClick = { viewModel.toggleTokenSaver() },
-                            leadingIcon = { Icon(Icons.Outlined.Savings, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                            label = {
-                                Text(
-                                    if (state.lastTokensSaved > 0 && state.tokenSaverEnabled) {
-                                        "Saver -${state.lastTokensSaved}"
-                                    } else {
-                                        "Saver"
-                                    }
-                                )
-                            },
-                            modifier = Modifier.testTag("composer_token_saver_chip"),
-                        )
-                    }
-                    if (liveBuildGameStatus.isRunning) {
-                        item {
-                            FilterChip(
-                                selected = true,
-                                onClick = { showMiniGame = true },
-                                leadingIcon = { Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                                label = { Text("Play Game") },
-                                modifier = Modifier.testTag("composer_play_game_chip"),
-                            )
-                        }
-                    }
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .padding(top = 6.dp)
-                                .testTag("live_token_badge"),
-                        ) {
-                            Text(
-                                text = if (state.lastTotalTokens != null && state.lastTotalTokens > 0) {
-                                    "~$estimatedTokens est · ${state.lastTotalTokens} tok"
-                                } else {
-                                    "~$estimatedTokens tok"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    IconButton(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        enabled = !state.isGenerating,
-                        modifier = Modifier.testTag("attach_image_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Image,
-                            contentDescription = stringResource(R.string.build_attach_image),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            filePickerLauncher.launch(arrayOf("*/*"))
-                        },
-                        enabled = !state.isGenerating,
-                        modifier = Modifier.testTag("attach_file_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AttachFile,
-                            contentDescription = "Attach file (up to 25 MB)",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = state.promptDraft,
-                        onValueChange = viewModel::updatePromptDraft,
-                        placeholder = {
-                            Text(
-                                text = idleHintText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        maxLines = 5,
-                        shape = RoundedCornerShape(22.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = if (isComposerIdle) {
-                                androidx.compose.ui.graphics.Color.Transparent
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
+                // Active-only compact chips (no permanent noisy chip wall!)
+                val showActiveChips = state.composerMode != StudioComposerMode.AUTO ||
+                    state.enableGoogleSearch ||
+                    state.enableUrlContext ||
+                    state.enableCodeExecution ||
+                    liveBuildGameStatus.isRunning
+                if (showActiveChips) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .idlePromptAnimation(
-                                enabled = isComposerIdle,
-                                animation = activeIdleAnim,
-                                primary = MaterialTheme.colorScheme.primary,
-                                secondary = CyanSpark,
-                                tertiary = AmberThink,
-                                cornerRadius = 22.dp,
-                            )
-                            .testTag("prompt_input_field"),
-                    )
-
-                    Spacer(Modifier.width(4.dp))
-
-                    if (state.promptDraft.isBlank() && !state.isGenerating) {
-                        IconButton(
-                            onClick = {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your prompt for Studio Mobile")
-                                }
-                                try {
-                                    voiceInputLauncher.launch(intent)
-                                } catch (_: ActivityNotFoundException) {
-                                    viewModel.showMessage("Voice dictation is not available on this device.")
-                                }
-                            },
-                            modifier = Modifier.testTag("voice_input_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Mic,
-                                contentDescription = "Voice to prompt",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                    ) {
+                        if (state.composerMode != StudioComposerMode.AUTO) {
+                            item {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { viewModel.setComposerMode(StudioComposerMode.AUTO) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (state.composerMode == StudioComposerMode.BUILD_APP) Icons.Outlined.RocketLaunch else Icons.Outlined.Forum,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    },
+                                    label = { Text("${state.composerMode.label} ×", maxLines = 1) },
+                                    modifier = Modifier.testTag("active_mode_chip"),
+                                )
+                            }
                         }
-                    } else if (state.promptDraft.isNotBlank() && !state.isGenerating) {
-                        IconButton(
-                            onClick = { viewModel.enhancePromptDraft() },
-                            enabled = !state.isEnhancingPrompt,
-                            modifier = Modifier.testTag("enhance_draft_icon_button"),
-                        ) {
-                            if (state.isEnhancingPrompt) {
-                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = "Auto-enhance prompt with AI",
-                                    tint = MaterialTheme.colorScheme.primary,
+                        if (state.enableGoogleSearch) {
+                            item {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { viewModel.toggleGoogleSearch() },
+                                    leadingIcon = { Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Search ×") },
+                                )
+                            }
+                        }
+                        if (state.enableUrlContext) {
+                            item {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { viewModel.toggleUrlContext() },
+                                    leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("URL ×") },
+                                )
+                            }
+                        }
+                        if (state.enableCodeExecution) {
+                            item {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { viewModel.toggleCodeExecution() },
+                                    leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Code ×") },
+                                )
+                            }
+                        }
+                        if (liveBuildGameStatus.isRunning) {
+                            item {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { showMiniGame = true },
+                                    leadingIcon = { Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Play Game") },
+                                    modifier = Modifier.testTag("composer_play_game_chip"),
                                 )
                             }
                         }
                     }
+                }
 
-                    Spacer(Modifier.width(2.dp))
-
-                    if (state.isGenerating) {
+                // Floating Pill Composer (ChatGPT / Claude signature feel)
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isComposerIdle) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .idlePromptAnimation(
+                            enabled = isComposerIdle,
+                            animation = activeIdleAnim,
+                            primary = MaterialTheme.colorScheme.primary,
+                            secondary = CyanSpark,
+                            tertiary = AmberThink,
+                            cornerRadius = 28.dp,
+                        ),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                    ) {
                         IconButton(
-                            onClick = { viewModel.stopGeneration() },
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                            modifier = Modifier.testTag("stop_generation_button"),
+                            onClick = { showQuickSheet = true },
+                            enabled = !state.isGenerating,
+                            modifier = Modifier.testTag("composer_plus_button"),
                         ) {
-                            Icon(Icons.Outlined.Stop, contentDescription = stringResource(R.string.build_stop))
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Attachments and tools",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
-                    } else {
-                        val canSend = state.promptDraft.isNotBlank() ||
-                            state.attachedImages.isNotEmpty() ||
-                            state.attachedFiles.isNotEmpty()
-                        IconButton(
-                            onClick = { viewModel.sendPrompt() },
-                            enabled = canSend,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+
+                        OutlinedTextField(
+                            value = state.promptDraft,
+                            onValueChange = viewModel::updatePromptDraft,
+                            placeholder = {
+                                Text(
+                                    text = idleHintText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            maxLines = 6,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                                unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                                focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                             ),
-                            modifier = Modifier.testTag("send_prompt_button"),
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = stringResource(R.string.build_send))
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("prompt_input_field"),
+                        )
+
+                        if (state.promptDraft.isBlank() && !state.isGenerating) {
+                            IconButton(
+                                onClick = {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your message")
+                                    }
+                                    try {
+                                        voiceInputLauncher.launch(intent)
+                                    } catch (_: ActivityNotFoundException) {
+                                        viewModel.showMessage("Voice dictation is not available on this device.")
+                                    }
+                                },
+                                modifier = Modifier.testTag("voice_input_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = "Voice to prompt",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else if (state.isGenerating) {
+                            IconButton(
+                                onClick = { viewModel.stopGeneration() },
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.onSurface,
+                                    contentColor = MaterialTheme.colorScheme.surface,
+                                ),
+                                modifier = Modifier.testTag("stop_generation_button"),
+                            ) {
+                                Icon(Icons.Outlined.Stop, contentDescription = stringResource(R.string.build_stop))
+                            }
+                        } else {
+                            val canSend = state.promptDraft.isNotBlank() ||
+                                state.attachedImages.isNotEmpty() ||
+                                state.attachedFiles.isNotEmpty()
+                            IconButton(
+                                onClick = { viewModel.sendPrompt() },
+                                enabled = canSend,
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    contentColor = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                modifier = Modifier.testTag("send_prompt_button"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = stringResource(R.string.build_send))
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showQuickSheet) {
+        ComposerQuickSheet(
+            state = state,
+            connectedRepoName = connectedRepoName,
+            connectedRepoBranch = connectedRepoBranch,
+            onPickImage = {
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+            onVoiceInput = {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your message")
+                }
+                try {
+                    voiceInputLauncher.launch(intent)
+                } catch (_: ActivityNotFoundException) {
+                    viewModel.showMessage("Voice dictation is not available on this device.")
+                }
+            },
+            onSelectMode = viewModel::setComposerMode,
+            onToggleSearch = viewModel::toggleGoogleSearch,
+            onToggleUrl = viewModel::toggleUrlContext,
+            onToggleCodeExec = viewModel::toggleCodeExecution,
+            onToggleTokenSaver = viewModel::toggleTokenSaver,
+            onToggleRepoMode = viewModel::toggleRepoMode,
+            onEnhancePrompt = viewModel::enhancePromptDraft,
+            onOpenAllTools = { showToolsSheet = true },
+            onDismiss = { showQuickSheet = false },
+        )
+    }
+
+    activeArtifact?.let { (artTitle, artBlocks) ->
+        ArtifactPreviewSheet(
+            title = artTitle,
+            blocks = artBlocks,
+            onCopy = { code ->
+                clipboard.setText(AnnotatedString(code))
+                viewModel.showMessage("Artifact copied")
+            },
+            onShare = { name, code -> sharePlainText(name, code) },
+            onSaveToProject = { block -> pendingCodeBlock = block },
+            onSaveAll = { blocks -> pendingSaveAllBlocks = blocks },
+            onDismiss = { activeArtifact = null },
+        )
     }
 
     if (showToolsSheet) {
@@ -1170,10 +1131,15 @@ fun BuildScreen(
     }
 
     if (showHistorySheet) {
-        SessionsHistorySheet(
+        ChatHistorySheet(
             sessions = sessions,
+            activeSessionId = state.activeSessionId,
+            onNewChat = { viewModel.startNewSession() },
             onSelectSession = viewModel::openSession,
             onDeleteSession = viewModel::deleteSession,
+            onOpenProjects = onOpenProjectsTab,
+            onOpenPrompts = { onOpenStudioHub(0) },
+            onOpenGitHub = onOpenGitHubTab,
             onDismiss = { showHistorySheet = false },
         )
     }
@@ -1216,6 +1182,10 @@ fun BuildScreen(
 @Composable
 private fun ChatBubbleCard(
     bubble: ChatBubbleItem,
+    isLastModel: Boolean = false,
+    isSpeaking: Boolean = false,
+    onToggleSpeak: () -> Unit = {},
+    onOpenArtifact: (title: String, blocks: List<ExtractedCodeBlock>) -> Unit = { _, _ -> },
     onCopyAll: () -> Unit,
     onCopyCode: (String) -> Unit,
     onSaveCode: (ExtractedCodeBlock) -> Unit,
@@ -1237,8 +1207,8 @@ private fun ChatBubbleCard(
         if (!isUser) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.AutoAwesome,
@@ -1253,30 +1223,34 @@ private fun ChatBubbleCard(
                 )
                 if (bubble.latencyMs > 0L) {
                     Text(
-                        text = String.format("%.1fs", bubble.latencyMs / 1000f),
+                        text = "· ${String.format("%.1fs", bubble.latencyMs / 1000f)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                     )
                 }
             }
         }
 
+        // Unboxed editorial flow for AI answers (ChatGPT / Claude signature look),
+        // soft pill for user messages.
         Surface(
             shape = RoundedCornerShape(
-                topStart = if (isUser) 18.dp else 6.dp,
-                topEnd = if (isUser) 6.dp else 18.dp,
-                bottomStart = 18.dp,
-                bottomEnd = 18.dp,
+                topStart = 22.dp,
+                topEnd = if (isUser) 6.dp else 22.dp,
+                bottomStart = 22.dp,
+                bottomEnd = 22.dp,
             ),
             color = when {
                 bubble.isError -> MaterialTheme.colorScheme.errorContainer
-                isUser -> MaterialTheme.colorScheme.primaryContainer
-                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                isUser -> MaterialTheme.colorScheme.surfaceContainerHigh
+                else -> androidx.compose.ui.graphics.Color.Transparent
             },
-            border = if (!isUser) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-            modifier = Modifier.widthIn(max = if (isUser) 320.dp else 680.dp),
+            border = if (isUser) BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+            modifier = Modifier.then(
+                if (isUser) Modifier.widthIn(max = 310.dp) else Modifier.fillMaxWidth()
+            ),
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(horizontal = if (isUser) 14.dp else 2.dp, vertical = if (isUser) 10.dp else 2.dp)) {
                 if (bubble.imageThumbnails.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1505,6 +1479,74 @@ private fun ChatBubbleCard(
                             }
                         }
                         if (!bubble.isStreaming) {
+                            val codeBlocks = remember(bubble.text) { StarterCatalog.extractCodeBlocks(bubble.text) }
+                            val hasHtmlArtifact = remember(codeBlocks) {
+                                codeBlocks.any {
+                                    it.language.lowercase() in setOf("html", "svg") ||
+                                        it.suggestedPath.lowercase().endsWith(".html") ||
+                                        it.suggestedPath.lowercase().endsWith(".svg")
+                                }
+                            }
+                            if (codeBlocks.isNotEmpty() && bubble.builtFiles.isEmpty() && bubble.repoChanges.isEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                Surface(
+                                    onClick = {
+                                        onOpenArtifact(
+                                            bubble.builtProjectName ?: codeBlocks.first().suggestedPath.substringAfterLast('/'),
+                                            codeBlocks,
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("artifact_card"),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (hasHtmlArtifact) Icons.Outlined.Visibility else Icons.Outlined.Code,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .padding(8.dp)
+                                                    .size(18.dp),
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (codeBlocks.size > 1) {
+                                                    "${codeBlocks.size} code artifacts"
+                                                } else {
+                                                    codeBlocks.first().suggestedPath.substringAfterLast('/')
+                                                },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = if (hasHtmlArtifact) "Tap to preview live or inspect code" else "Tap to inspect, copy, or save",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Text(
+                                            text = if (hasHtmlArtifact) "Preview" else "Open",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
                             val builtId = bubble.builtProjectId
                             if (bubble.builtFiles.isNotEmpty() || bubble.repoChanges.isNotEmpty()) {
                                 Spacer(Modifier.height(10.dp))
@@ -1526,29 +1568,74 @@ private fun ChatBubbleCard(
                                     onTriggerBuildApk = onTriggerBuildApk,
                                 )
                             }
-                            val codeBlocks = remember(bubble.text) { StarterCatalog.extractCodeBlocks(bubble.text) }
+                            // Quiet ChatGPT / Claude-style action row
                             Row(
-                                horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 6.dp),
+                                    .padding(top = 4.dp),
                             ) {
-                                if (codeBlocks.size >= 2 && bubble.builtFiles.isEmpty()) {
-                                    TextButton(onClick = { onSaveAllCode(codeBlocks) }) {
-                                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Save All (${codeBlocks.size} files)")
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                }
-                                IconButton(onClick = onCopyAll) {
+                                IconButton(
+                                    onClick = onCopyAll,
+                                    modifier = Modifier.testTag("bubble_copy_button"),
+                                ) {
                                     Icon(
                                         imageVector = Icons.Outlined.ContentCopy,
                                         contentDescription = stringResource(R.string.build_copy),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp),
                                     )
+                                }
+                                IconButton(
+                                    onClick = onToggleSpeak,
+                                    modifier = Modifier.testTag("bubble_speak_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSpeaking) Icons.Outlined.Stop else Icons.Outlined.PlayCircle,
+                                        contentDescription = if (isSpeaking) "Stop reading aloud" else "Read aloud",
+                                        tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                if (isLastModel) {
+                                    IconButton(
+                                        onClick = onRetry,
+                                        modifier = Modifier.testTag("bubble_regenerate_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Refresh,
+                                            contentDescription = "Regenerate reply",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                                if (codeBlocks.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            onOpenArtifact(
+                                                bubble.builtProjectName ?: codeBlocks.first().suggestedPath.substringAfterLast('/'),
+                                                codeBlocks,
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("bubble_artifact_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (hasHtmlArtifact) Icons.Outlined.Visibility else Icons.Outlined.Code,
+                                            contentDescription = "Open artifact viewer",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                if (codeBlocks.size >= 2 && bubble.builtFiles.isEmpty()) {
+                                    TextButton(onClick = { onSaveAllCode(codeBlocks) }) {
+                                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Save All", style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                             }
                         }
