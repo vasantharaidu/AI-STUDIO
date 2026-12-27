@@ -101,6 +101,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.data.model.BuildTargetPlatform
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubWorkflowRun
@@ -115,8 +116,11 @@ import com.example.ui.components.BeginnerFeedbackBanner
 import com.example.ui.components.BuildGameStatus
 import com.example.ui.components.BuildWaitMiniGameSheet
 import com.example.ui.components.CinematicFullScreenBackdrop
+import com.example.ui.components.ChangelogStore
 import com.example.ui.components.GitHubFeedbackAction
 import com.example.ui.components.SciFiInstallDeck
+import com.example.ui.components.WhatsNewChangelogSheet
+import com.example.ui.components.WhatsNewHighlightCard
 import com.example.ui.components.paletteForTheme
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.CyanSpark
@@ -168,6 +172,9 @@ fun UpdaterScreen(
     var isGeneratingVisual by remember { mutableStateOf(false) }
     var visualError by remember { mutableStateOf<String?>(null) }
     var showMiniGame by remember { mutableStateOf(false) }
+    val changelogStore = remember(context) { ChangelogStore(context) }
+    var hasUnseenChangelog by remember { mutableStateOf(changelogStore.hasUnseenLatest()) }
+    var showWhatsNew by remember { mutableStateOf(false) }
     val activeCiRun = remember(state.workflowRuns) {
         state.workflowRuns.firstOrNull { it.status == "in_progress" || it.status == "queued" }
     }
@@ -535,12 +542,38 @@ fun UpdaterScreen(
             }
 
             item {
-                Text(
-                    text = if (state.releases.isEmpty()) "Release Changelog" else "App Release History (${state.releases.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
+                WhatsNewHighlightCard(
+                    accentColor = activePalette.primary,
+                    cardColor = frostedCardColor,
+                    borderColor = frostedBorder,
+                    isUnseen = hasUnseenChangelog,
+                    onOpenFullChangelog = { showWhatsNew = true },
                 )
+            }
+
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (state.releases.isEmpty()) "Release Changelog" else "App Release History (${state.releases.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TextButton(
+                        onClick = { showWhatsNew = true },
+                        modifier = Modifier.testTag("updater_whats_new_header_button"),
+                    ) {
+                        Text(
+                            text = if (hasUnseenChangelog) "What's New •" else "What's New",
+                            color = activePalette.secondary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
 
             if (state.releases.isEmpty()) {
@@ -719,6 +752,47 @@ fun UpdaterScreen(
                             }
                         }
 
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Target Platform",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                BuildTargetPlatform.entries.forEachIndexed { index, platform ->
+                                    val selected = state.selectedBuildPlatform == platform
+                                    SegmentedButton(
+                                        selected = selected,
+                                        onClick = { viewModel.selectBuildPlatform(platform) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = BuildTargetPlatform.entries.size,
+                                        ),
+                                        label = {
+                                            Text(
+                                                text = platform.shortLabel,
+                                                maxLines = 1,
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("build_platform_${platform.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = when (state.selectedBuildPlatform) {
+                                    BuildTargetPlatform.ANDROID ->
+                                        "GitHub Actions (ubuntu-latest) · Builds .apk · Uses android-release.yml"
+                                    BuildTargetPlatform.IOS ->
+                                        "GitHub Actions (macos-latest) · Builds unsigned .ipa · Requires Xcode, Flutter, or Capacitor ios/ folder"
+                                    BuildTargetPlatform.BOTH ->
+                                        "GitHub Actions (ubuntu + macos) · Builds .apk & unsigned .ipa in parallel · Uses mobile-release.yml"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth(),
@@ -727,7 +801,12 @@ fun UpdaterScreen(
                                 onClick = {
                                     val target = matchingRepo
                                     if (target != null) {
-                                        viewModel.pushAutoUpdate(target, target.defaultBranch, force = false)
+                                        viewModel.pushAutoUpdate(
+                                            repo = target,
+                                            branch = target.defaultBranch,
+                                            force = false,
+                                            platform = state.selectedBuildPlatform,
+                                        )
                                     } else {
                                         viewModel.saveAndCheckRepo(repoDraft)
                                     }
@@ -745,15 +824,15 @@ fun UpdaterScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Checking…")
+                                    Text("Starting…")
                                 } else {
                                     Icon(Icons.Outlined.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         when {
                                             matchingRepo == null -> "Sync Repo"
-                                            state.hasNewRepoChanges -> "Build New Changes"
-                                            else -> "Push Auto-Update"
+                                            state.hasNewRepoChanges -> "${state.selectedBuildPlatform.buildActionLabel} (New)"
+                                            else -> state.selectedBuildPlatform.buildActionLabel
                                         }
                                     )
                                 }
@@ -761,7 +840,11 @@ fun UpdaterScreen(
                             if (isGitHubConnected && matchingRepo != null) {
                                 OutlinedButton(
                                     onClick = {
-                                        viewModel.pushAutoReleaseWorkflow(matchingRepo, matchingRepo.defaultBranch)
+                                        viewModel.pushAutoReleaseWorkflow(
+                                            repo = matchingRepo,
+                                            branch = matchingRepo.defaultBranch,
+                                            platform = state.selectedBuildPlatform,
+                                        )
                                     },
                                     enabled = !state.isWorkflowPushing,
                                     shape = RoundedCornerShape(12.dp),
@@ -772,7 +855,7 @@ fun UpdaterScreen(
                                     } else {
                                         Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Add CI")
+                                        Text("Add ${state.selectedBuildPlatform.shortLabel} CI")
                                     }
                                 }
                             }
@@ -781,11 +864,16 @@ fun UpdaterScreen(
                         if (matchingRepo != null && state.latestRepoCommitSha != null && !state.hasNewRepoChanges) {
                             TextButton(
                                 onClick = {
-                                    viewModel.pushAutoUpdate(matchingRepo, matchingRepo.defaultBranch, force = true)
+                                    viewModel.pushAutoUpdate(
+                                        repo = matchingRepo,
+                                        branch = matchingRepo.defaultBranch,
+                                        force = true,
+                                        platform = state.selectedBuildPlatform,
+                                    )
                                 },
                                 enabled = !state.isAutoUpdateDispatching,
                             ) {
-                                Text("No new commits detected — Force Rebuild anyway")
+                                Text("No new commits detected — Force ${state.selectedBuildPlatform.buildActionLabel} anyway")
                             }
                         }
 
@@ -846,7 +934,7 @@ fun UpdaterScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = "Select a connected repo above and tap 'Add CI' to set up automatic APK builds on GitHub Actions.",
+                                text = "Choose Android, iOS, or Both above and tap 'Add CI' to set up automatic APK/IPA builds on GitHub Actions.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -885,6 +973,15 @@ fun UpdaterScreen(
         BuildWaitMiniGameSheet(
             buildStatus = gameBuildStatus,
             onDismiss = { showMiniGame = false },
+        )
+    }
+
+    if (showWhatsNew) {
+        WhatsNewChangelogSheet(
+            onDismiss = {
+                showWhatsNew = false
+                hasUnseenChangelog = false
+            },
         )
     }
 }
@@ -1245,6 +1342,7 @@ private fun ReleaseChangelogCard(
 ) {
     var expanded by remember { mutableStateOf(isLatest) }
     val apk = release.apkAsset()
+    val ipa = release.iosAsset()
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1357,6 +1455,21 @@ private fun ReleaseChangelogCard(
                             Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Download ${apk.name}")
+                        }
+                    }
+                    if (ipa != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "iOS IPA available on GitHub Release: ${ipa.name} (${formatBytes(ipa.size)})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.80f),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
                         }
                     }
                 }

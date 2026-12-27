@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.example.ui.icons.automirrored.outlined.Logout
 import com.example.ui.icons.outlined.ContentCopy
+import com.example.ui.icons.outlined.NewReleases
 import com.example.ui.icons.outlined.OpenInNew
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +64,8 @@ import com.example.core.getFirebaseProjectId
 import com.example.core.getStoredAppCheckDebugToken
 import com.example.core.saveAppCheckDebugToken
 import com.example.data.model.GeminiModelSpec
+import com.example.ui.components.ChangelogStore
+import com.example.ui.components.WhatsNewChangelogSheet
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.auth.FirebaseUser
 
@@ -89,6 +95,9 @@ fun SettingsSheet(
     var customDebugTokenInput by remember { mutableStateOf("") }
     var debugTokenSavedMsg by remember { mutableStateOf<String?>(null) }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
+    val changelogStore = remember(context) { ChangelogStore(context) }
+    var hasUnseenChangelog by remember { mutableStateOf(changelogStore.hasUnseenLatest()) }
+    var showWhatsNew by remember { mutableStateOf(false) }
 
     LaunchedEffect(BuildConfig.DEBUG, context) {
         if (BuildConfig.DEBUG && appCheckDebugToken.isNullOrBlank()) {
@@ -178,6 +187,69 @@ fun SettingsSheet(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    if (hasUnseenChangelog) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showWhatsNew = true }
+                    .testTag("settings_whats_new_button"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.NewReleases,
+                        contentDescription = "What's New",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "What's New & Changelog",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} · View release notes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (hasUnseenChangelog) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                    ) {
+                        Text(
+                            text = if (hasUnseenChangelog) "NEW" else "VIEW",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasUnseenChangelog) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
 
             Text("App Diagnostics", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             Surface(
@@ -315,6 +387,15 @@ fun SettingsSheet(
                 Text(stringResource(R.string.settings_sign_out))
             }
         }
+    }
+
+    if (showWhatsNew) {
+        WhatsNewChangelogSheet(
+            onDismiss = {
+                showWhatsNew = false
+                hasUnseenChangelog = false
+            },
+        )
     }
 }
 

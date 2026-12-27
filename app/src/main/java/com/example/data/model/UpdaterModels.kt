@@ -17,6 +17,47 @@ data class GitHubRelease(
 ) {
     fun apkAsset(): GitHubReleaseAsset? =
         assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+
+    fun iosAsset(): GitHubReleaseAsset? =
+        assets.firstOrNull { it.name.endsWith(".ipa", ignoreCase = true) }
+}
+
+enum class BuildTargetPlatform(
+    val shortLabel: String,
+    val label: String,
+    val artifactExt: String,
+    val runnerLabel: String,
+    val workflowFile: String,
+    val workflowPath: String,
+    val buildActionLabel: String,
+) {
+    ANDROID(
+        shortLabel = "Android",
+        label = "Android (.apk)",
+        artifactExt = ".apk",
+        runnerLabel = "ubuntu-latest",
+        workflowFile = "android-release.yml",
+        workflowPath = ".github/workflows/android-release.yml",
+        buildActionLabel = "Build Android",
+    ),
+    IOS(
+        shortLabel = "iOS",
+        label = "iOS (.ipa)",
+        artifactExt = ".ipa",
+        runnerLabel = "macos-latest",
+        workflowFile = "ios-release.yml",
+        workflowPath = ".github/workflows/ios-release.yml",
+        buildActionLabel = "Build iOS",
+    ),
+    BOTH(
+        shortLabel = "Both",
+        label = "Android + iOS",
+        artifactExt = ".apk & .ipa",
+        runnerLabel = "ubuntu + macos",
+        workflowFile = "mobile-release.yml",
+        workflowPath = ".github/workflows/mobile-release.yml",
+        buildActionLabel = "Build Both",
+    ),
 }
 
 @JsonClass(generateAdapter = true)
@@ -131,6 +172,7 @@ data class UpdaterUiState(
     val latestRepoCommitSha: String? = null,
     val latestRepoCommitMessage: String? = null,
     val lastBuiltCommitSha: String? = null,
+    val selectedBuildPlatform: BuildTargetPlatform = BuildTargetPlatform.ANDROID,
     val actionBanner: String? = null,
 )
 
