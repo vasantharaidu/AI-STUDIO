@@ -43,7 +43,10 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.R
+import com.example.core.DailyHdArtworkEngine
 import com.example.core.InstallTheme
+import com.example.core.VideoAtmosphereMood
+import java.io.File
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.abs
@@ -576,22 +579,46 @@ private fun rememberReducedMotion(): Boolean {
 }
 
 /**
- * Full-screen 3-Layer Multi-Layer Animated Motion Engine:
- * - Layer 1 (z-0): Rich multi-stop atmospheric gradient + optional high-res WebP drawable with soft parallax drift.
- * - Layer 2 (z-10): True 60fps independently moving hero subject + physics particles responding to live `progress` (0f..1f).
- * - Layer 3 (top scrim): Soft radial/vertical vignette keeping foreground HUD & tabular numerals razor sharp.
+ * Full-screen Video-Like HD Cinema Backdrop:
+ * - Layer 1 (z-0): Rich multi-stop gradient base + full-bleed HD 9:16 artwork (AI-generated daily HD photo when cached,
+ *   otherwise bundled artwork) driven by a smooth 24-second multi-keyframe gimbal camera (push-in, pan, crane, micro-roll)
+ *   plus live progress-driven zoom when loading or updating.
+ * - Layer 2 (z-10): Pure atmospheric cinema overlays via `BlendMode.Screen` (volumetric light sweep, parallax bokeh,
+ *   rain/snow/embers/starlight/golden motes/aurora curtains, mist drift) — NO cartoon vector symbols over the photo.
+ * - Layer 3 (top scrim): Clean edge vignette keeping the center HD photograph vivid and HUD numerals razor sharp.
  */
 @Composable
 fun CinematicFullScreenBackdrop(
     theme: InstallTheme,
     modifier: Modifier = Modifier,
     progress: Float? = null,
+    customImageFile: File? = null,
+    videoMood: VideoAtmosphereMood? = null,
+    accentOverride: Color? = null,
 ) {
     val context = LocalContext.current
     val palette = paletteForTheme(theme)
     val reducedMotion = rememberReducedMotion()
     val artworkRes = artworkResForTheme(theme)
     val previewPainter = if (LocalInspectionMode.current) painterResource(artworkRes) else null
+
+    val todayPrompt = remember { DailyHdArtworkEngine.resolveDailyPrompt(DailyHdArtworkEngine.todayDayOfYear()) }
+    val resolvedFile = remember(customImageFile, context) {
+        customImageFile?.takeIf { it.exists() && it.length() > 8_000L }
+            ?: DailyHdArtworkEngine.getCachedFileForToday(context)
+    }
+    val effectiveMood = videoMood ?: when {
+        resolvedFile != null -> todayPrompt.atmosphere
+        theme == InstallTheme.ROCKET_MISSION -> VideoAtmosphereMood.EMBERS
+        theme == InstallTheme.SPACE_PETROL -> VideoAtmosphereMood.STARLIGHT
+        theme == InstallTheme.KITE_FLYING -> VideoAtmosphereMood.GOLDEN_MOTES
+        theme == InstallTheme.MOTO_RACING -> VideoAtmosphereMood.RAIN_STREAKS
+        theme == InstallTheme.CAR_MANUFACTURING -> VideoAtmosphereMood.EMBERS
+        theme == InstallTheme.BATTLEFIELD -> VideoAtmosphereMood.AURORA_RAYS
+        else -> VideoAtmosphereMood.AURORA_RAYS
+    }
+    val fxColor = accentOverride ?: palette.primary
+    val fxSecondary = palette.secondary
 
     LaunchedEffect(theme) {
         val nextTheme = InstallTheme.entries[(theme.ordinal + 1) % InstallTheme.entries.size]
@@ -601,58 +628,60 @@ fun CinematicFullScreenBackdrop(
         context.imageLoader.enqueue(req)
     }
 
-    val transition = rememberInfiniteTransition(label = "cine_engine_${theme.name}")
-    val t by if (!reducedMotion) {
+    val transition = rememberInfiniteTransition(label = "cine_video_${theme.name}")
+    // Smooth 24-second cinema gimbal loop
+    val camPhase by if (!reducedMotion) {
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
-            label = "engine_t",
+            animationSpec = infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "cam_phase",
+        )
+    } else {
+        remember { mutableFloatStateOf(0.2f) }
+    }
+    // Faster atmospheric particle loop
+    val fxPhase by if (!reducedMotion) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(7_200, easing = LinearEasing), RepeatMode.Restart),
+            label = "fx_phase",
         )
     } else {
         remember { mutableFloatStateOf(0.25f) }
     }
-    val fast by if (!reducedMotion) {
+    // Slow breathing light sweep / volumetric ray drift
+    val rayPhase by if (!reducedMotion) {
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
-            label = "engine_fast",
+            animationSpec = infiniteRepeatable(tween(11_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "ray_phase",
         )
     } else {
-        remember { mutableFloatStateOf(0.25f) }
-    }
-    val sway by if (!reducedMotion) {
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(3200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "engine_sway",
-        )
-    } else {
-        remember { mutableFloatStateOf(0.5f) }
-    }
-    val drift by if (!reducedMotion) {
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(18000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "engine_drift",
-        )
-    } else {
-        remember { mutableFloatStateOf(0f) }
+        remember { mutableFloatStateOf(0.4f) }
     }
 
-    // Smooth demo progress sweep when live download progress is null so subjects always animate dynamically
-    val effectiveProgress = progress?.coerceIn(0f, 1f) ?: (0.18f + 0.68f * ((sin(t * 2f * PI) + 1.0) / 2.0).toFloat())
+    val p = (progress ?: 0f).coerceIn(0f, 1f)
+    val imageModelData: Any = resolvedFile ?: artworkRes
 
-    val stars = remember(theme) {
-        val rng = Random(theme.ordinal * 997 + 17)
-        List(52) { Triple(rng.nextFloat(), rng.nextFloat(), 1.0f + rng.nextFloat() * 2.6f) }
+    val particles = remember(effectiveMood, theme) {
+        val rng = Random(effectiveMood.ordinal * 1301 + theme.ordinal * 97 + 29)
+        List(46) {
+            AtmosphericParticle(
+                x = rng.nextFloat(),
+                y = rng.nextFloat(),
+                size = 0.6f + rng.nextFloat() * 1.9f,
+                speed = 0.45f + rng.nextFloat() * 1.25f,
+                depth = rng.nextFloat(),
+                phaseOffset = rng.nextFloat(),
+            )
+        }
     }
 
     Box(modifier = modifier.fillMaxSize().clipToBounds()) {
-        // Layer 1a: Multi-stop atmospheric gradient fallback (always instant, zero flash)
+        // Layer 1a: Instant deep gradient foundation (zero flash while decoding HD image)
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.verticalGradient(
@@ -662,54 +691,267 @@ fun CinematicFullScreenBackdrop(
             )
         }
 
-        // Layer 1b: Optional crisp 9:16 WebP artwork rendered softly behind moving hero layers
+        // Layer 1b: Full-bleed crisp HD 9:16 artwork with 24s multi-keyframe cinema gimbal camera motion
         AsyncImage(
             model = ImageRequest.Builder(context)
-                .data(artworkRes)
-                .crossfade(true)
+                .data(imageModelData)
+                .crossfade(700)
                 .build(),
-            contentDescription = "${palette.shortLabel} cinematic scene backdrop",
+            contentDescription = "${palette.shortLabel} HD cinematic scene",
             placeholder = previewPainter,
             error = previewPainter,
             contentScale = ContentScale.Crop,
-            alpha = if (palette.isLightSky) 0.56f else 0.44f,
+            alpha = 0.94f,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val scale = 1.02f + drift * 0.08f
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = size.width * ((drift - 0.5f) * 0.024f)
-                    translationY = size.height * ((0.5f - drift) * 0.018f)
+                    if (!reducedMotion) {
+                        val theta = camPhase * 2.0 * PI
+                        val theta2 = camPhase * 4.0 * PI
+                        // Smooth cinema push-in / pull-back + live progress zoom
+                        val breatheZoom = 0.065f * ((sin(theta) + 1.0) * 0.5).toFloat()
+                        val progressZoom = p * 0.075f
+                        val scale = 1.06f + breatheZoom + progressZoom
+                        scaleX = scale
+                        scaleY = scale
+                        // Gentle drone pan + vertical crane drift
+                        translationX = size.width * (sin(theta) * 0.028).toFloat()
+                        translationY = size.height * ((cos(theta) * 0.020) - (p * 0.024)).toFloat()
+                        // Subtle handheld/gimbal horizon roll
+                        rotationZ = (sin(theta2 * 0.5) * 0.85).toFloat()
+                    } else {
+                        val scale = 1.02f + p * 0.03f
+                        scaleX = scale
+                        scaleY = scale
+                    }
                 },
         )
 
-        // Layer 2: True 60fps Full-Screen Animated Hero Subject + Physics Particles
+        // Layer 2: Pure atmospheric video overlays (volumetric rays, parallax bokeh, rain/snow/embers/aurora)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            when (theme) {
-                InstallTheme.ROCKET_MISSION -> drawRocketMissionScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = true)
-                InstallTheme.SPACE_PETROL -> drawSpaceRefuelScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = true)
-                InstallTheme.KITE_FLYING -> drawKiteFlyingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = true)
-                InstallTheme.MOTO_RACING -> drawMotoRacingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = true)
-                InstallTheme.CAR_MANUFACTURING -> drawCarManufacturingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = true)
-                InstallTheme.BATTLEFIELD -> drawBattlefieldDropScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = true)
-                InstallTheme.JARVIS_CORE -> drawJarvisCoreScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = true)
+
+            if (!reducedMotion) {
+                drawCinemaAtmosphere(
+                    w = w,
+                    h = h,
+                    fxPhase = fxPhase,
+                    rayPhase = rayPhase,
+                    mood = effectiveMood,
+                    particles = particles,
+                    primary = fxColor,
+                    secondary = fxSecondary,
+                    tertiary = palette.tertiary,
+                    progress = progress,
+                )
             }
 
-            // Layer 3: Soft vertical vignette scrim for razor-sharp foreground text legibility
+            // Layer 3: Subtle top/bottom edge vignette keeping the center HD visual crystal clear
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Black.copy(alpha = if (palette.isLightSky) 0.24f else 0.34f),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = if (palette.isLightSky) 0.48f else 0.70f),
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = if (palette.isLightSky) 0.28f else 0.42f),
+                        0.28f to Color.Transparent,
+                        0.68f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = if (palette.isLightSky) 0.48f else 0.68f),
                     )
                 ),
                 size = size,
             )
         }
+    }
+}
+
+private data class AtmosphericParticle(
+    val x: Float,
+    val y: Float,
+    val size: Float,
+    val speed: Float,
+    val depth: Float,
+    val phaseOffset: Float,
+)
+
+private fun DrawScope.drawCinemaAtmosphere(
+    w: Float,
+    h: Float,
+    fxPhase: Float,
+    rayPhase: Float,
+    mood: VideoAtmosphereMood,
+    particles: List<AtmosphericParticle>,
+    primary: Color,
+    secondary: Color,
+    tertiary: Color,
+    progress: Float?,
+) {
+    // Soft diagonal volumetric sun/lens ray sweep
+    val rayCenterX = w * (0.15f + 0.72f * rayPhase)
+    val rayCenterY = h * (0.22f + 0.14f * sin(rayPhase * PI).toFloat())
+    val rayRadius = maxOf(w, h) * 0.56f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                primary.copy(alpha = 0.20f),
+                secondary.copy(alpha = 0.08f),
+                Color.Transparent,
+            ),
+            center = Offset(rayCenterX, rayCenterY),
+            radius = rayRadius,
+        ),
+        radius = rayRadius,
+        center = Offset(rayCenterX, rayCenterY),
+        blendMode = BlendMode.Screen,
+    )
+
+    // Secondary lower atmospheric mist wave breathing gently across the horizon
+    val mistY = h * (0.76f + 0.04f * sin(fxPhase * 2f * PI).toFloat())
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                secondary.copy(alpha = 0.11f),
+                Color.Transparent,
+            ),
+            startY = mistY - h * 0.16f,
+            endY = mistY + h * 0.16f,
+        ),
+        topLeft = Offset(0f, mistY - h * 0.16f),
+        size = Size(w, h * 0.32f),
+        blendMode = BlendMode.Screen,
+    )
+
+    // Mood-matched 2.5D parallax film particles
+    particles.forEach { pt ->
+        val t = (fxPhase * pt.speed + pt.phaseOffset) % 1f
+        val twinkle = (0.35f + 0.65f * ((sin((t + pt.phaseOffset) * 2f * PI) + 1.0) * 0.5).toFloat())
+        val baseColor = when {
+            pt.depth > 0.72f -> Color.White
+            pt.depth > 0.40f -> primary
+            else -> secondary
+        }
+        when (mood) {
+            VideoAtmosphereMood.RAIN_STREAKS -> {
+                val px = ((pt.x + t * 0.14f) % 1f) * w
+                val py = ((pt.y + t * 1.4f) % 1.15f - 0.08f) * h
+                val len = (18f + pt.depth * 36f) * density
+                drawLine(
+                    color = baseColor.copy(alpha = (0.14f + 0.24f * pt.depth) * twinkle),
+                    start = Offset(px, py),
+                    end = Offset(px - len * 0.14f, py + len),
+                    strokeWidth = (1.0f + pt.depth * 1.1f).dp.toPx(),
+                    cap = StrokeCap.Round,
+                    blendMode = BlendMode.Screen,
+                )
+            }
+            VideoAtmosphereMood.EMBERS -> {
+                val px = (pt.x + sin(t * 2f * PI + pt.phaseOffset * 6f).toFloat() * 0.035f) * w
+                val py = (1.08f - t * 1.18f) * h
+                val r = (1.8f + pt.size * 2.1f) * density
+                val emberCol = if (pt.depth > 0.55f) tertiary else primary
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(emberCol.copy(alpha = 0.72f * twinkle), emberCol.copy(alpha = 0f)),
+                        center = Offset(px, py),
+                        radius = r * 2.1f,
+                    ),
+                    radius = r * 2.1f,
+                    center = Offset(px, py),
+                    blendMode = BlendMode.Screen,
+                )
+            }
+            VideoAtmosphereMood.SNOWFALL -> {
+                val px = (pt.x + sin(t * 2f * PI + pt.phaseOffset * 5f).toFloat() * 0.04f) * w
+                val py = ((pt.y + t * 0.9f) % 1.1f - 0.05f) * h
+                val r = (1.4f + pt.size * 2.0f) * density
+                drawCircle(
+                    color = Color.White.copy(alpha = (0.25f + 0.42f * pt.depth) * twinkle),
+                    radius = r,
+                    center = Offset(px, py),
+                    blendMode = BlendMode.Screen,
+                )
+            }
+            VideoAtmosphereMood.STARLIGHT -> {
+                val px = pt.x * w
+                val py = ((pt.y + t * 0.08f) % 1f) * h
+                val r = (1.1f + pt.size * 1.6f) * density
+                drawCircle(
+                    color = baseColor.copy(alpha = (0.28f + 0.52f * pt.depth) * twinkle),
+                    radius = r,
+                    center = Offset(px, py),
+                    blendMode = BlendMode.Screen,
+                )
+                if (pt.depth > 0.85f) {
+                    val glowR = r * 4.5f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.28f * twinkle), Color.Transparent),
+                            center = Offset(px, py),
+                            radius = glowR,
+                        ),
+                        radius = glowR,
+                        center = Offset(px, py),
+                        blendMode = BlendMode.Screen,
+                    )
+                }
+            }
+            VideoAtmosphereMood.GOLDEN_MOTES -> {
+                val px = (pt.x + cos(t * 2f * PI + pt.phaseOffset * 4f).toFloat() * 0.045f) * w
+                val py = (pt.y + sin(t * 2f * PI + pt.phaseOffset * 5f).toFloat() * 0.03f) * h
+                val r = (2.6f + pt.size * 3.8f) * density
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(tertiary.copy(alpha = 0.36f * twinkle), primary.copy(alpha = 0f)),
+                        center = Offset(px, py),
+                        radius = r * 2.2f,
+                    ),
+                    radius = r * 2.2f,
+                    center = Offset(px, py),
+                    blendMode = BlendMode.Screen,
+                )
+            }
+            VideoAtmosphereMood.AURORA_RAYS -> {
+                val ribbonY = h * (0.22f + pt.y * 0.42f + 0.03f * sin(t * 2f * PI).toFloat())
+                if (pt.depth > 0.78f) {
+                    val ribbonW = w * (0.45f + 0.45f * pt.x)
+                    val startX = w * ((pt.phaseOffset + rayPhase * 0.35f) % 1.2f - 0.3f)
+                    drawOval(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, secondary.copy(alpha = 0.10f * twinkle), primary.copy(alpha = 0.09f * twinkle), Color.Transparent),
+                            startX = startX,
+                            endX = startX + ribbonW,
+                        ),
+                        topLeft = Offset(startX, ribbonY),
+                        size = Size(ribbonW, h * 0.10f),
+                        blendMode = BlendMode.Screen,
+                    )
+                } else {
+                    val px = pt.x * w
+                    val py = ((pt.y - t * 0.15f + 1f) % 1f) * h
+                    drawCircle(
+                        color = baseColor.copy(alpha = 0.25f * twinkle),
+                        radius = (1.5f + pt.size * 1.4f) * density,
+                        center = Offset(px, py),
+                        blendMode = BlendMode.Screen,
+                    )
+                }
+            }
+        }
+    }
+
+    // Live kinetic energy horizon sweep while loading or updating (0f..1f)
+    if (progress != null) {
+        val clamped = progress.coerceIn(0f, 1f)
+        val scanY = h * (1f - clamped)
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, primary.copy(alpha = 0.26f), Color.Transparent),
+                startY = scanY - 40f * density,
+                endY = scanY + 40f * density,
+            ),
+            topLeft = Offset(0f, scanY - 40f * density),
+            size = Size(w, 80f * density),
+            blendMode = BlendMode.Screen,
+        )
     }
 }
 

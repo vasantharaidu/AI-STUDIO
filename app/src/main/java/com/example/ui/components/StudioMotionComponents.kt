@@ -63,7 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.core.SciFiVisualStore
+import com.example.core.DailyHdArtworkEngine
 import com.example.ui.icons.outlined.AutoAwesome
 import com.example.ui.theme.CyanSpark
 import com.example.ui.theme.EmeraldSync
@@ -89,9 +89,14 @@ fun ConnectingExperienceOverlay(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val visualStore = remember(context) { SciFiVisualStore(context) }
-    val activeTheme = remember { visualStore.nextRotatedTheme() }
-    val palette = paletteForTheme(activeTheme)
+    val dailySpec = remember { resolveTodayInstallTheme() }
+    val dailyPrompt = remember { DailyHdArtworkEngine.resolveDailyPrompt(dailySpec.dayOfYear) }
+    val cachedHdFile = remember(context, dailyPrompt) {
+        DailyHdArtworkEngine.getCachedFile(context, dailyPrompt)
+            ?: DailyHdArtworkEngine.getLatestCachedFile(context)
+    }
+    val activeTheme = dailySpec.archetype
+    val palette = dailySpec.palette
     val reducedMotion = remember(context) {
         try {
             Settings.Global.getFloat(
@@ -196,9 +201,13 @@ fun ConnectingExperienceOverlay(
             .fillMaxSize()
             .background(palette.topColor),
     ) {
-        // Layer 1 & 2: Full-screen rotating 9:16 WebP artwork + 18s Ken Burns + BlendMode.Screen particles + vignette
+        // Layer 1 & 2: Full-bleed 365-day HD scene with 24s cinema gimbal motion + atmospheric video overlays
         CinematicFullScreenBackdrop(
             theme = activeTheme,
+            progress = bootProgress.value,
+            customImageFile = cachedHdFile,
+            videoMood = dailyPrompt.atmosphere,
+            accentOverride = primary,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -207,10 +216,10 @@ fun ConnectingExperienceOverlay(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.44f
-                val haloR = size.minDimension * (0.46f + 0.06f * innerPulse)
+                val haloR = size.minDimension * (0.42f + 0.05f * innerPulse)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(primary.copy(alpha = 0.24f), Color.Transparent),
+                        colors = listOf(primary.copy(alpha = 0.16f), Color.Transparent),
                         center = Offset(cx, cy),
                         radius = haloR,
                     ),
@@ -230,23 +239,24 @@ fun ConnectingExperienceOverlay(
                 .safeDrawingPadding()
                 .padding(horizontal = 28.dp, vertical = 28.dp),
         ) {
-            // Top theme pill
+            // Top 365-day unique scene pill
             Surface(
                 shape = RoundedCornerShape(50),
-                color = Color(0xFF060B17).copy(alpha = 0.58f),
-                border = BorderStroke(1.dp, primary.copy(alpha = 0.52f)),
+                color = Color(0xFF060B17).copy(alpha = 0.62f),
+                border = BorderStroke(1.dp, primary.copy(alpha = 0.56f)),
                 modifier = Modifier.graphicsLayer {
                     alpha = copyAlpha.value
                 },
             ) {
                 Text(
-                    text = "${palette.shortLabel.uppercase()} · LAUNCH",
+                    text = "${dailyPrompt.badgeLabel} · ${dailyPrompt.title.uppercase()}",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.4.sp,
+                        letterSpacing = 1.2.sp,
                     ),
-                    color = primary,
+                    color = Color.White,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }

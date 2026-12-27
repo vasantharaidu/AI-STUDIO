@@ -107,6 +107,8 @@ import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.UpdaterStatus
 import com.example.data.model.UpdaterUiState
+import com.example.core.DailyArtworkUiState
+import com.example.core.DailyHdArtworkEngine
 import com.example.core.InstallTheme
 import com.example.core.SciFiVisualGenerator
 import com.example.core.SciFiVisualStore
@@ -122,6 +124,8 @@ import com.example.ui.components.SciFiInstallDeck
 import com.example.ui.components.WhatsNewChangelogSheet
 import com.example.ui.components.WhatsNewHighlightCard
 import com.example.ui.components.paletteForTheme
+import com.example.ui.components.resolveDailyTheme
+import java.io.File
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.CyanSpark
 import com.example.ui.theme.EmeraldSync
@@ -162,8 +166,29 @@ fun UpdaterScreen(
     }
 
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0 = App Updates, 1 = GitHub Updates
-    var activeTheme by remember { mutableStateOf(visualStore.nextRotatedTheme()) }
-    val activePalette = paletteForTheme(activeTheme)
+    var activeDailyDay by remember { mutableIntStateOf(DailyHdArtworkEngine.todayDayOfYear()) }
+    val activeDailySpec = remember(activeDailyDay) { resolveDailyTheme(activeDailyDay) }
+    val activeDailyPrompt = remember(activeDailyDay) { DailyHdArtworkEngine.resolveDailyPrompt(activeDailyDay) }
+    var activeTheme by remember { mutableStateOf(activeDailySpec.archetype) }
+    val activePalette = activeDailySpec.palette
+    var dailyArtworkState by remember(context, activeDailyPrompt) {
+        val cached = DailyHdArtworkEngine.getCachedFile(context, activeDailyPrompt)
+        mutableStateOf<DailyArtworkUiState>(
+            if (cached != null) DailyArtworkUiState.Ready(cached, activeDailyPrompt)
+            else DailyArtworkUiState.Idle
+        )
+    }
+    var useCustomDailyBackdrop by remember(activeDailyDay) { mutableStateOf(true) }
+    val activeCustomHdFile: File? = remember(dailyArtworkState, useCustomDailyBackdrop, context, activeDailyPrompt) {
+        if (!useCustomDailyBackdrop) {
+            null
+        } else when (val ds = dailyArtworkState) {
+            is DailyArtworkUiState.Ready -> ds.file
+            else -> DailyHdArtworkEngine.getCachedFile(context, activeDailyPrompt)
+                ?: DailyHdArtworkEngine.getLatestCachedFile(context)
+        }
+    }
+    val liveDownloadProgress = (state.status as? UpdaterStatus.Downloading)?.progress
     var scifiBlueprint by remember(updateKey, creatorCredit, activeTheme) {
         mutableStateOf(
             SciFiVisualGenerator.blueprintForTheme(activeTheme, updateKey, creatorCredit)
@@ -260,22 +285,26 @@ fun UpdaterScreen(
     val headerSubColor = Color.White.copy(alpha = 0.80f)
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Full-screen animated cinematic scene spanning edge-to-edge behind the entire page
+        // Full-screen video-like HD cinematic backdrop driven by today's unique 365-day theme & live update progress
         CinematicFullScreenBackdrop(
             theme = activeTheme,
+            progress = liveDownloadProgress,
+            customImageFile = activeCustomHdFile,
+            videoMood = activeDailyPrompt.atmosphere,
+            accentOverride = activePalette.primary,
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Subtle vertical scrim so typography stays crisp on both bright sunny sky and dark scenes
+        // Subtle vertical scrim so typography stays crisp over both bright and dark HD photography
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF040914).copy(alpha = if (activePalette.isLightSky) 0.42f else 0.20f),
-                            Color(0xFF040914).copy(alpha = if (activePalette.isLightSky) 0.28f else 0.14f),
-                            Color(0xFF040914).copy(alpha = if (activePalette.isLightSky) 0.48f else 0.34f),
+                            Color(0xFF040914).copy(alpha = 0.24f),
+                            Color(0xFF040914).copy(alpha = 0.14f),
+                            Color(0xFF040914).copy(alpha = 0.36f),
                         )
                     )
                 ),
@@ -361,7 +390,135 @@ fun UpdaterScreen(
             }
         }
 
-        // Visible 7-Scene Cinematic Theme Gallery Bar (auto-rotates every open, tap to preview any scene)
+        // 365-Day Unique HD Cinema Backdrop Control Bar (true unlimited daily themes via Firebase AI Logic)
+        item {
+            val isGeneratingHd = dailyArtworkState is DailyArtworkUiState.Generating
+            val hasTodayHd = DailyHdArtworkEngine.getCachedFile(context, activeDailyPrompt) != null
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF060B17).copy(alpha = 0.64f),
+                border = BorderStroke(1.dp, activePalette.primary.copy(alpha = 0.44f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("daily_hd_theme_card"),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(14.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = activePalette.primary.copy(alpha = 0.20f),
+                            border = BorderStroke(1.dp, activePalette.primary.copy(alpha = 0.60f)),
+                        ) {
+                            Text(
+                                text = activeDailyPrompt.badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = activePalette.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeDailyPrompt.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = when (val ds = dailyArtworkState) {
+                                    is DailyArtworkUiState.Generating -> "Creating 9:16 HD cinema scene…"
+                                    is DailyArtworkUiState.Ready -> "HD cached · Live motion active"
+                                    is DailyArtworkUiState.Error -> ds.message
+                                    DailyArtworkUiState.Idle -> if (hasTodayHd) "HD cached · Live motion active" else "365 unique daily themes · Tap Create HD"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (dailyArtworkState is DailyArtworkUiState.Error) RoseError else Color.White.copy(alpha = 0.76f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Button(
+                            onClick = {
+                                if (isGeneratingHd) return@Button
+                                val promptSnapshot = activeDailyPrompt
+                                scope.launch {
+                                    dailyArtworkState = DailyArtworkUiState.Generating(promptSnapshot)
+                                    val result = DailyHdArtworkEngine.generateAndCache(
+                                        context = context,
+                                        prompt = promptSnapshot,
+                                        forceRegenerate = hasTodayHd,
+                                    )
+                                    result.onSuccess { file ->
+                                        useCustomDailyBackdrop = true
+                                        dailyArtworkState = DailyArtworkUiState.Ready(file, promptSnapshot)
+                                    }.onFailure { err ->
+                                        dailyArtworkState = DailyArtworkUiState.Error(
+                                            message = err.localizedMessage ?: "Couldn't create HD scene right now.",
+                                            prompt = promptSnapshot,
+                                        )
+                                    }
+                                }
+                            },
+                            enabled = !isGeneratingHd,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("generate_daily_hd_button"),
+                        ) {
+                            if (isGeneratingHd) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Creating HD…")
+                            } else {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (hasTodayHd) "New HD Look" else "Create HD Scene")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val nextDay = (activeDailyDay % 366) + 1
+                                activeDailyDay = nextDay
+                                activeTheme = resolveDailyTheme(nextDay).archetype
+                                useCustomDailyBackdrop = true
+                            },
+                            enabled = !isGeneratingHd,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, activePalette.primary.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("next_daily_theme_button"),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Day +1", color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Style Preset Chips (secondary fallback/preview presets alongside all 365 daily HD scenes)
         item {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -371,17 +528,18 @@ fun UpdaterScreen(
             ) {
                 items(InstallTheme.entries, key = { it.name }) { themeItem ->
                     val tp = paletteForTheme(themeItem)
-                    val selected = themeItem == activeTheme
+                    val selected = !useCustomDailyBackdrop && themeItem == activeTheme
                     Surface(
                         onClick = {
                             activeTheme = themeItem
+                            useCustomDailyBackdrop = false
                             visualStore.saveSelectedTheme(themeItem)
                         },
                         shape = RoundedCornerShape(50),
-                        color = if (selected) tp.primary.copy(alpha = 0.28f) else Color(0xFF090F1D).copy(alpha = 0.62f),
+                        color = if (selected) tp.primary.copy(alpha = 0.28f) else Color(0xFF090F1D).copy(alpha = 0.56f),
                         border = BorderStroke(
                             width = if (selected) 1.5.dp else 0.9.dp,
-                            color = if (selected) tp.primary else Color.White.copy(alpha = 0.28f),
+                            color = if (selected) tp.primary else Color.White.copy(alpha = 0.24f),
                         ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
