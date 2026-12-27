@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.Edit
 import com.example.ui.icons.outlined.FolderOpen
 import com.example.ui.icons.outlined.History
 import com.example.ui.icons.outlined.Image
+import com.example.ui.icons.outlined.InstallMobile
 import com.example.ui.icons.outlined.Link
 import com.example.ui.icons.outlined.Mic
 import com.example.ui.icons.outlined.OpenInNew
@@ -100,6 +101,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -573,10 +575,39 @@ fun BuildScreen(
                     Spacer(Modifier.height(22.dp))
                     val starters = remember {
                         listOf(
-                            Triple("Build a web app", "Create a single-file interactive habit tracker web app in HTML with dark mode and localStorage.", Icons.Outlined.RocketLaunch),
-                            Triple("Write & edit code", "Write a clean Kotlin Compose stopwatch card with start, pause, and reset.", Icons.Outlined.Code),
-                            Triple("Research & explain", "Explain how Firebase App Check protects my Android app in 5 simple bullets.", Icons.Outlined.Public),
-                            Triple("Plan a project", "Give me a clean 4-step launch plan for an indie Android utility app.", Icons.Outlined.Forum),
+                            StarterTileSpec(
+                                title = "Build Android app",
+                                prompt = "Build a complete Kotlin + Jetpack Compose + Material 3 habit tracker Android app with dark mode, daily streaks, progress ring, and add/toggle habit dialogs.",
+                                icon = Icons.Outlined.InstallMobile,
+                                forceBuildMode = true,
+                            ),
+                            StarterTileSpec(
+                                title = "Build a web app",
+                                prompt = "Create a single-file interactive habit tracker web app in HTML with dark mode and localStorage.",
+                                icon = Icons.Outlined.RocketLaunch,
+                                forceBuildMode = true,
+                            ),
+                            StarterTileSpec(
+                                title = "Build iOS app",
+                                prompt = "Build a complete SwiftUI habit tracker iOS app with dark mode, daily streaks, circular progress ring, and add/toggle habit sheets.",
+                                icon = Icons.Outlined.Widgets,
+                                forceBuildMode = true,
+                            ),
+                            StarterTileSpec(
+                                title = "Write & edit code",
+                                prompt = "Write a clean Kotlin Compose stopwatch card with start, pause, and reset.",
+                                icon = Icons.Outlined.Code,
+                            ),
+                            StarterTileSpec(
+                                title = "Research & explain",
+                                prompt = "Explain how Firebase App Check protects my Android app in 5 simple bullets.",
+                                icon = Icons.Outlined.Public,
+                            ),
+                            StarterTileSpec(
+                                title = "Plan a project",
+                                prompt = "Give me a clean 4-step launch plan for an indie Android utility app.",
+                                icon = Icons.Outlined.Forum,
+                            ),
                         )
                     }
                     Column(
@@ -588,28 +619,33 @@ fun BuildScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                pair.forEach { (title, prompt, icon) ->
+                                pair.forEach { starter ->
                                     Surface(
-                                        onClick = { viewModel.sendPrompt(prompt) },
+                                        onClick = {
+                                            if (starter.forceBuildMode) {
+                                                viewModel.setComposerMode(StudioComposerMode.BUILD_APP)
+                                            }
+                                            viewModel.sendPrompt(starter.prompt)
+                                        },
                                         shape = RoundedCornerShape(18.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                                         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .testTag("starter_card_${title.lowercase().replace(" ", "_")}"),
+                                            .testTag("starter_card_${starter.title.lowercase().replace(" ", "_")}"),
                                     ) {
                                         Column(
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.padding(14.dp),
                                         ) {
                                             Icon(
-                                                imageVector = icon,
+                                                imageVector = starter.icon,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp),
                                             )
                                             Text(
-                                                text = title,
+                                                text = starter.title,
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
@@ -2164,6 +2200,13 @@ private fun SaveAllBlocksDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+private data class StarterTileSpec(
+    val title: String,
+    val prompt: String,
+    val icon: ImageVector,
+    val forceBuildMode: Boolean = false,
+)
 
 private fun formatSizeShort(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024f * 1024f))
