@@ -731,6 +731,7 @@ fun CinematicFullScreenBackdrop(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            if (w <= 1f || h <= 1f) return@Canvas
 
             if (!reducedMotion) {
                 drawCinemaAtmosphere(
@@ -784,10 +785,11 @@ private fun DrawScope.drawCinemaAtmosphere(
     tertiary: Color,
     progress: Float?,
 ) {
+    if (w <= 1f || h <= 1f) return
     // Soft diagonal volumetric sun/lens ray sweep
     val rayCenterX = w * (0.15f + 0.72f * rayPhase)
     val rayCenterY = h * (0.22f + 0.14f * sin(rayPhase * PI).toFloat())
-    val rayRadius = maxOf(w, h) * 0.56f
+    val rayRadius = (maxOf(w, h) * 0.56f).coerceAtLeast(1f)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(

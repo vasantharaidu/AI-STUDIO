@@ -292,41 +292,43 @@ object DailyHdArtworkEngine {
     }
 
     private fun cacheDir(context: Context): File =
-        File(context.applicationContext.filesDir, CACHE_DIR_NAME).apply { mkdirs() }
+        File(context.applicationContext.filesDir, CACHE_DIR_NAME).apply {
+            runCatching { mkdirs() }
+        }
 
     private fun fileForPrompt(context: Context, prompt: DailyScenePrompt): File =
         File(cacheDir(context), "${prompt.id}.jpg")
 
-    fun getCachedFile(context: Context, prompt: DailyScenePrompt): File? {
+    fun getCachedFile(context: Context, prompt: DailyScenePrompt): File? = runCatching {
         val f = fileForPrompt(context, prompt)
-        return f.takeIf { it.exists() && it.length() > 8_000L }
-    }
+        f.takeIf { it.exists() && it.length() > 8_000L }
+    }.getOrNull()
 
     /**
      * Returns today's cached HD scene if already generated, or the most recent cached daily HD scene
      * so cold starts always display crisp full-bleed HD photography instantaneously.
      */
-    fun getCachedFileForToday(context: Context): File? {
+    fun getCachedFileForToday(context: Context): File? = runCatching {
         val today = resolveDailyPrompt(todayDayOfYear())
-        getCachedFile(context, today)?.let { return it }
-        return null
-    }
+        getCachedFile(context, today)
+    }.getOrNull()
 
-    fun getLatestCachedFile(context: Context): File? {
-        getCachedFileForToday(context)?.let { return it }
+    fun getLatestCachedFile(context: Context): File? = runCatching {
+        getCachedFileForToday(context)?.let { return@runCatching it }
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedPath = prefs.getString(KEY_LATEST_FILE, null)
         if (!savedPath.isNullOrBlank()) {
             val f = File(savedPath)
-            if (f.exists() && f.length() > 8_000L) return f
+            if (f.exists() && f.length() > 8_000L) return@runCatching f
         }
-        return cacheDir(context).listFiles()
+        cacheDir(context).listFiles()
             ?.filter { it.isFile && it.extension == "jpg" && it.length() > 8_000L }
             ?.maxByOrNull { it.lastModified() }
-    }
+    }.getOrNull()
 
-    fun cachedCount(context: Context): Int =
+    fun cachedCount(context: Context): Int = runCatching {
         cacheDir(context).listFiles()?.count { it.isFile && it.extension == "jpg" && it.length() > 8_000L } ?: 0
+    }.getOrDefault(0)
 
     suspend fun generateAndCache(
         context: Context,

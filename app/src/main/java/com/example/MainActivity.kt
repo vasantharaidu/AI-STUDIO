@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -96,11 +97,14 @@ import com.example.ui.theme.StudioMobileTheme
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.GitHubViewModel
 import com.example.ui.viewmodel.StudioViewModel
+import com.example.core.BackgroundUpdateScheduler
 import com.example.core.CrashGuard
 import com.example.core.UpdateNotificationHelper
 import com.example.ui.components.BuildGameStatus
 import com.example.ui.components.BuildWaitMiniGameSheet
+import com.example.ui.components.ChangelogStore
 import com.example.ui.components.UpdateAvailablePopupDialog
+import com.example.ui.components.WhatsNewChangelogSheet
 import com.example.ui.viewmodel.UpdaterViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -110,6 +114,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var openUpdatesSignal by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -118,6 +124,8 @@ class MainActivity : ComponentActivity() {
 
         // REQUIRED: Configure App Check with launch intent before setContent, ViewModels, or Firebase ops
         configureAppCheck(this, intent)
+        BackgroundUpdateScheduler.schedulePeriodicCheck(this)
+        openUpdatesSignal = intent?.getBooleanExtra("open_updates_tab", false) == true
         enableEdgeToEdge()
 
         setContent {
@@ -133,10 +141,19 @@ class MainActivity : ComponentActivity() {
                     StudioRoot(
                         prefsStore = prefsStore,
                         themeMode = themeMode,
-                        openUpdatesFromIntent = intent?.getBooleanExtra("open_updates_tab", false) == true,
+                        openUpdatesFromIntent = openUpdatesSignal,
+                        onMoveToBackground = { moveTaskToBack(true) },
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_updates_tab", false)) {
+            openUpdatesSignal = true
         }
     }
 }
@@ -155,6 +172,7 @@ private fun StudioRoot(
     prefsStore: PreferencesStore,
     themeMode: ThemeMode,
     openUpdatesFromIntent: Boolean = false,
+    onMoveToBackground: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -240,6 +258,7 @@ private fun StudioRoot(
                             prefsStore = prefsStore,
                             themeMode = themeMode,
                             openUpdatesFromIntent = openUpdatesFromIntent,
+                            onMoveToBackground = onMoveToBackground,
                             onSignOut = {
                                 signOutUser(credentialManager, scope) {
                                     currentUser = null
@@ -259,6 +278,7 @@ private fun StudioShell(
     prefsStore: PreferencesStore,
     themeMode: ThemeMode,
     openUpdatesFromIntent: Boolean = false,
+    onMoveToBackground: () -> Unit = {},
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -342,6 +362,11 @@ private fun StudioShell(
         updaterState.status is UpdaterStatus.ReadyToInstall
 
     var activeTab by remember { mutableStateOf(if (openUpdatesFromIntent) StudioTab.UPDATES else StudioTab.BUILD) }
+    LaunchedEffect(openUpdatesFromIntent) {
+        if (openUpdatesFromIntent) {
+            activeTab = StudioTab.UPDATES
+        }
+    }
     var workspacePane by remember { mutableIntStateOf(0) } // 0=Chat, 1=Preview, 2=Database
     var historySignal by remember { mutableIntStateOf(0) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -355,6 +380,10 @@ private fun StudioShell(
     }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
     var notifiedUpdateTag by remember { mutableStateOf<String?>(null) }
+    val changelogStore = remember(appContext) { ChangelogStore(appContext) }
+    var showWhatsNewAfterInstall by remember {
+        mutableStateOf(!openUpdatesFromIntent && changelogStore.hasUnseenLatest())
+    }
 
     val activeDrawerKey = when {
         activeTab == StudioTab.GITHUB -> "github"
@@ -427,6 +456,11 @@ private fun StudioShell(
     BackHandler(enabled = (activeTab == StudioTab.UPDATES || (activeTab == StudioTab.BUILD && workspacePane != 0)) && !showSettings && !drawerState.isOpen) {
         if (activeTab == StudioTab.UPDATES) activeTab = StudioTab.BUILD
         else workspacePane = 0
+    }
+
+    // Keep app running smoothly in the background when pressing Back on the home screen
+    BackHandler(enabled = activeTab == StudioTab.BUILD && workspacePane == 0 && !showSettings && !drawerState.isOpen && !showArcadeDialog && !showWhatsNewAfterInstall) {
+        onMoveToBackground()
     }
 
     ModalNavigationDrawer(
@@ -958,6 +992,15 @@ private fun StudioShell(
             },
             onLater = {
                 dismissedUpdateTag = availableUpdate.release.tagName
+            },
+        )
+    }
+
+    if (showWhatsNewAfterInstall && availableUpdate == null && !showSettings) {
+        WhatsNewChangelogSheet(
+            onDismiss = {
+                showWhatsNewAfterInstall = false
+                changelogStore.markLatestSeen()
             },
         )
     }

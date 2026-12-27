@@ -214,9 +214,10 @@ fun ConnectingExperienceOverlay(
         // Subtle luminous center halo blended over the backdrop for opening depth
         if (!reducedMotion) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                if (size.width <= 1f || size.height <= 1f) return@Canvas
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.44f
-                val haloR = size.minDimension * (0.42f + 0.05f * innerPulse)
+                val haloR = (size.minDimension * (0.42f + 0.05f * innerPulse)).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(primary.copy(alpha = 0.16f), Color.Transparent),
@@ -469,10 +470,11 @@ fun ConnectingExperienceOverlay(
                     ) {
                         val w = size.width
                         val h = size.height
+                        if (w <= 1f || h <= 1f) return@Canvas
                         val r = CornerRadius(h / 2f, h / 2f)
                         drawRoundRect(color = Color.White.copy(alpha = 0.16f), cornerRadius = r)
                         val fillW = (w * bootProgress.value).coerceAtLeast(if (bootProgress.value > 0f) h else 0f)
-                        if (fillW > 0f) {
+                        if (fillW > 1f) {
                             drawRoundRect(
                                 brush = Brush.horizontalGradient(
                                     colors = listOf(primary, secondary, tertiary),
@@ -494,13 +496,14 @@ fun ConnectingExperienceOverlay(
                                     size = Size(fillW, h),
                                     cornerRadius = r,
                                 )
+                                val glowR = (h * 1.9f).coerceAtLeast(1f)
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         colors = listOf(Color.White.copy(alpha = 0.85f), primary.copy(alpha = 0.4f), Color.Transparent),
                                         center = Offset(fillW, h / 2f),
-                                        radius = h * 1.9f,
+                                        radius = glowR,
                                     ),
-                                    radius = h * 1.9f,
+                                    radius = glowR,
                                     center = Offset(fillW, h / 2f),
                                 )
                             }
