@@ -206,14 +206,8 @@ fun AiUpdateExperienceDialog(
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    // Unique animated centerpiece hero for the active cinematic scene
-                    CinematicHeroStage(
-                        theme = activeTheme,
-                        progress = (state.status as? UpdaterStatus.Downloading)?.progress,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(156.dp),
-                    )
+                    // Clean viewing spacer so the full-screen 3-layer Ken Burns artwork shines behind the HUD
+                    Spacer(Modifier.height(140.dp))
 
                     // Live download / CI status card
                     LiveUpdateProgressPanel(

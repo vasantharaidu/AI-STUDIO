@@ -7,15 +7,19 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -24,7 +28,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import com.example.R
 import com.example.core.InstallTheme
 import kotlin.math.PI
 import kotlin.math.cos
@@ -127,6 +140,32 @@ fun paletteForTheme(theme: InstallTheme): CinematicThemePalette = when (theme) {
  * Full-screen animated backdrop spanning edge-to-edge behind the entire Update & Installation page.
  * Each of the 7 themes draws a genuinely unique animated environment with distinct geometry.
  */
+fun artworkResForTheme(theme: InstallTheme): Int = when (theme) {
+    InstallTheme.ROCKET_MISSION -> R.drawable.img_theme_rocket
+    InstallTheme.BATTLEFIELD -> R.drawable.img_theme_battlefield
+    InstallTheme.SPACE_PETROL -> R.drawable.img_theme_space_fuel
+    InstallTheme.KITE_FLYING -> R.drawable.img_theme_kite_kids
+    InstallTheme.MOTO_RACING -> R.drawable.img_theme_moto_race
+    InstallTheme.CAR_MANUFACTURING -> R.drawable.img_theme_car_factory
+    InstallTheme.JARVIS_CORE -> R.drawable.img_theme_jarvis_core
+}
+
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
+
 @Composable
 fun CinematicFullScreenBackdrop(
     theme: InstallTheme,
@@ -157,22 +196,228 @@ fun CinematicFullScreenBackdrop(
         List(44) { Triple(rng.nextFloat(), rng.nextFloat(), 1.2f + rng.nextFloat() * 2.8f) }
     }
 
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        drawRect(
-            brush = Brush.verticalGradient(listOf(palette.topColor, palette.midColor, palette.bottomColor)),
-            size = size,
+    val context = LocalContext.current
+    val reducedMotion = rememberReducedMotion()
+    val artworkRes = artworkResForTheme(theme)
+    val previewPainter = if (LocalInspectionMode.current) painterResource(artworkRes) else null
+
+    androidx.compose.runtime.LaunchedEffect(theme) {
+        val nextTheme = InstallTheme.entries[(theme.ordinal + 1) % InstallTheme.entries.size]
+        val req = ImageRequest.Builder(context)
+            .data(artworkResForTheme(nextTheme))
+            .build()
+        context.imageLoader.enqueue(req)
+    }
+
+    val kenBurns by if (!reducedMotion) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(18000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "cine_kb",
+        )
+    } else {
+        remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    }
+    val glowParticles = remember(theme) {
+        val rng = Random(theme.ordinal * 1301 + 73)
+        List(32) { Triple(rng.nextFloat(), rng.nextFloat(), 0.4f + rng.nextFloat() * 0.9f) }
+    }
+    val motionT = if (reducedMotion) 0.25f else t
+    val motionFast = if (reducedMotion) 0.25f else fast
+    val motionSway = if (reducedMotion) 0.5f else sway
+
+    Box(modifier = modifier.fillMaxSize().clipToBounds()) {
+        // Layer 1a: Instant gradient fallback while WebP decodes (zero flash)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.verticalGradient(listOf(palette.topColor, palette.midColor, palette.bottomColor)),
+                size = size,
+            )
+        }
+
+        // Layer 1b: High-resolution 9:16 artwork with continuous 18s Ken Burns zoom & parallax drift
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(artworkRes)
+                .crossfade(true)
+                .build(),
+            contentDescription = "${palette.shortLabel} cinematic backdrop",
+            placeholder = previewPainter,
+            error = previewPainter,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val scale = if (kenBurns < 0.5f) {
+                        1f + (kenBurns / 0.5f) * 0.07f
+                    } else {
+                        1.07f + ((kenBurns - 0.5f) / 0.5f) * 0.03f
+                    }
+                    val txFrac = if (kenBurns < 0.5f) {
+                        -(kenBurns / 0.5f) * 0.012f
+                    } else {
+                        -0.012f + ((kenBurns - 0.5f) / 0.5f) * 0.022f
+                    }
+                    val tyFrac = if (kenBurns < 0.5f) {
+                        -(kenBurns / 0.5f) * 0.015f
+                    } else {
+                        -0.015f + ((kenBurns - 0.5f) / 0.5f) * 0.010f
+                    }
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = size.width * txFrac
+                    translationY = size.height * tyFrac
+                },
         )
 
-        when (theme) {
-            InstallTheme.ROCKET_MISSION -> drawRocketBackdrop(w, h, t, fast, sway, stars, palette)
-            InstallTheme.BATTLEFIELD -> drawBattlefieldBackdrop(w, h, t, fast, sway, stars, palette)
-            InstallTheme.SPACE_PETROL -> drawSpaceFuelBackdrop(w, h, t, fast, sway, stars, palette)
-            InstallTheme.KITE_FLYING -> drawKiteFestivalBackdrop(w, h, t, fast, sway, palette)
-            InstallTheme.MOTO_RACING -> drawMotoRacingBackdrop(w, h, t, fast, sway, palette)
-            InstallTheme.CAR_MANUFACTURING -> drawCarFactoryBackdrop(w, h, t, fast, sway, palette)
-            InstallTheme.JARVIS_CORE -> drawJarvisBackdrop(w, h, t, fast, sway, palette)
+        // Layer 2: Live 60fps BlendMode.Screen particles + theme motion accents + vignette scrim
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            for (i in glowParticles.indices) {
+                val (px, py, sp) = glowParticles[i]
+                val driftY = if (
+                    theme == InstallTheme.ROCKET_MISSION ||
+                    theme == InstallTheme.BATTLEFIELD ||
+                    theme == InstallTheme.CAR_MANUFACTURING
+                ) {
+                    (py - motionT * sp * 0.95f + 2f) % 1f
+                } else {
+                    (py + motionT * sp * 0.28f) % 1f
+                }
+                val driftX = (px + sin((motionT * 2f + i * 0.43f) * PI).toFloat() * 0.03f + 1f) % 1f
+                val pulseA = 0.18f + 0.24f * kotlin.math.abs(sin((motionFast * 2f + i * 0.7f) * PI).toFloat())
+                val r = (4f + (i % 6) * 4.5f).dp.toPx() * (0.7f + 0.35f * motionSway)
+                val color = when (i % 3) {
+                    0 -> palette.primary
+                    1 -> palette.secondary
+                    else -> palette.tertiary
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(color.copy(alpha = pulseA), Color.Transparent),
+                        center = Offset(driftX * w, driftY * h),
+                        radius = r,
+                    ),
+                    radius = r,
+                    center = Offset(driftX * w, driftY * h),
+                    blendMode = BlendMode.Screen,
+                )
+            }
+            for ((sx, sy, sr) in stars.take(30)) {
+                val y = ((sy - motionT * 0.38f * (sr / 3f)) % 1f + 1f) % 1f
+                val a = 0.32f + 0.50f * kotlin.math.abs(sin((motionFast * 2f + sx * 9f) * PI).toFloat())
+                drawCircle(
+                    color = palette.tertiary.copy(alpha = a),
+                    radius = (sr * 0.65f).dp.toPx(),
+                    center = Offset(sx * w, y * h),
+                    blendMode = BlendMode.Screen,
+                )
+            }
+            when (theme) {
+                InstallTheme.MOTO_RACING -> {
+                    for (i in 0 until 8) {
+                        val sx = ((motionFast * 1.4f + i * 0.22f) % 1f) * w
+                        val sy = h * (0.56f + (i % 4) * 0.10f)
+                        drawLine(
+                            color = (if (i % 2 == 0) palette.primary else palette.secondary).copy(alpha = 0.38f),
+                            start = Offset(sx, sy),
+                            end = Offset(sx - 60.dp.toPx(), sy + 18.dp.toPx()),
+                            strokeWidth = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            blendMode = BlendMode.Screen,
+                        )
+                    }
+                }
+                InstallTheme.JARVIS_CORE -> {
+                    val scanY = motionFast * h
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color.Transparent, palette.primary.copy(alpha = 0.45f), Color.Transparent)
+                        ),
+                        start = Offset(0f, scanY),
+                        end = Offset(w, scanY),
+                        strokeWidth = 2.dp.toPx(),
+                        blendMode = BlendMode.Screen,
+                    )
+                }
+                InstallTheme.KITE_FLYING -> {
+                    for (i in 0 until 3) {
+                        val wy = h * (0.16f + i * 0.15f)
+                        val off = (motionT * w * 1.2f + i * 110f) % (w + 180f) - 90f
+                        val wind = Path().apply {
+                            moveTo(off - 90f, wy)
+                            quadraticBezierTo(off, wy - 20f * motionSway, off + 90f, wy)
+                        }
+                        drawPath(
+                            wind,
+                            Color.White.copy(alpha = 0.34f),
+                            style = Stroke(2.dp.toPx(), cap = StrokeCap.Round),
+                            blendMode = BlendMode.Screen,
+                        )
+                    }
+                }
+                InstallTheme.ROCKET_MISSION -> {
+                    for (i in 0 until 10) {
+                        val px = w * (0.42f + (i % 5) * 0.04f) + sin((motionFast * 3f + i) * PI).toFloat() * 14.dp.toPx()
+                        val py = h * (0.92f - ((motionFast * 0.9f + i * 0.13f) % 0.48f))
+                        drawCircle(
+                            color = palette.primary.copy(alpha = 0.55f),
+                            radius = (2f + (i % 3)).dp.toPx(),
+                            center = Offset(px, py),
+                            blendMode = BlendMode.Screen,
+                        )
+                    }
+                }
+                InstallTheme.BATTLEFIELD -> {
+                    val sweepX = w * (0.15f + 0.70f * motionSway)
+                    drawLine(
+                        brush = Brush.verticalGradient(listOf(palette.primary.copy(alpha = 0.28f), Color.Transparent)),
+                        start = Offset(sweepX, h * 0.65f),
+                        end = Offset(sweepX + (motionSway - 0.5f) * 140.dp.toPx(), 0f),
+                        strokeWidth = 34.dp.toPx(),
+                        blendMode = BlendMode.Screen,
+                    )
+                }
+                InstallTheme.CAR_MANUFACTURING -> {
+                    val flash = if (motionFast > 0.86f || (motionFast > 0.42f && motionFast < 0.49f)) 0.55f else 0.12f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(palette.tertiary.copy(alpha = flash), Color.Transparent),
+                            center = Offset(w * 0.5f, h * 0.56f),
+                            radius = w * 0.36f,
+                        ),
+                        radius = w * 0.36f,
+                        center = Offset(w * 0.5f, h * 0.56f),
+                        blendMode = BlendMode.Screen,
+                    )
+                }
+                InstallTheme.SPACE_PETROL -> {
+                    for (i in 0 until 8) {
+                        val ox = w * (0.2f + (i * 0.09f))
+                        val oy = h * (0.75f - ((motionT * 0.6f + i * 0.14f) % 0.5f))
+                        drawCircle(
+                            color = palette.primary.copy(alpha = 0.42f),
+                            radius = (2.5f + (i % 3)).dp.toPx(),
+                            center = Offset(ox, oy),
+                            blendMode = BlendMode.Screen,
+                        )
+                    }
+                }
+            }
+
+            // Vignette gradient scrim so tabular progress readout & status copy stay razor sharp
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = if (palette.isLightSky) 0.34f else 0.40f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = if (palette.isLightSky) 0.54f else 0.75f),
+                    )
+                ),
+                size = size,
+            )
         }
     }
 }

@@ -103,20 +103,13 @@ fun UpdateAvailablePopupDialog(
                     border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(126.dp)
+                        .height(152.dp)
                         .clip(RoundedCornerShape(18.dp)),
                 ) {
                     Box {
                         CinematicFullScreenBackdrop(
                             theme = theme,
                             modifier = Modifier.matchParentSize(),
-                        )
-                        CinematicHeroStage(
-                            theme = theme,
-                            progress = null,
-                            modifier = Modifier
-                                .matchParentSize()
-                                .padding(vertical = 4.dp),
                         )
                         Surface(
                             shape = RoundedCornerShape(50),

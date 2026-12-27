@@ -109,7 +109,7 @@ fun SciFiInstallDeck(
     val primary = palette.primary
     val secondary = palette.secondary
     val tertiary = palette.tertiary
-    val glassBg = Color(0xFF090F1D).copy(alpha = if (palette.isLightSky) 0.72f else 0.56f)
+    val glassBg = Color(0xFF070C18).copy(alpha = if (palette.isLightSky) 0.50f else 0.42f)
 
     val basePeriod = (3600f / blueprint.speedMultiplier).toInt().coerceIn(1800, 6200)
     val infinite = rememberInfiniteTransition(label = "scifi_bp_${blueprint.seedId}")
@@ -152,9 +152,9 @@ fun SciFiInstallDeck(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            primary.copy(alpha = 0.14f),
+                            primary.copy(alpha = 0.12f),
                             Color.Transparent,
-                            secondary.copy(alpha = 0.10f),
+                            Color.Black.copy(alpha = 0.40f),
                         )
                     )
                 ),
@@ -173,15 +173,15 @@ fun SciFiInstallDeck(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
-                // Top HUD Strip: Scene Code + Status Pill + Next Scene + AI Generate
+                // Top HUD Strip: Scene Code + Status Pill + Preview Theme + AI Generate
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = primary.copy(alpha = 0.18f),
-                        border = BorderStroke(0.8.dp, primary.copy(alpha = 0.55f)),
+                        color = primary.copy(alpha = 0.22f),
+                        border = BorderStroke(0.8.dp, primary.copy(alpha = 0.58f)),
                     ) {
                         Text(
                             text = blueprint.codeTag,
@@ -199,7 +199,7 @@ fun SciFiInstallDeck(
                     Spacer(Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = statusColor.copy(alpha = 0.22f),
+                        color = statusColor.copy(alpha = 0.24f),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -226,15 +226,22 @@ fun SciFiInstallDeck(
                     }
                     Spacer(Modifier.weight(1f))
                     if (onNextTheme != null) {
-                        IconButton(
+                        TextButton(
                             onClick = onNextTheme,
                             modifier = Modifier.testTag("scifi_next_scene_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "Switch to next cinematic scene",
+                                contentDescription = "Preview Theme",
                                 tint = secondary,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Preview",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
@@ -260,28 +267,51 @@ fun SciFiInstallDeck(
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // Unique full-width illustrated cinematic centerpiece for each of the 7 themes
+                // Framed unobstructed showcase of the animated 3-layer high-resolution artwork
                 AnimatedContent(
                     targetState = blueprint.theme,
                     transitionSpec = {
-                        (scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy), initialScale = 0.90f) + fadeIn(tween(260)))
-                            .togetherWith(scaleOut(targetScale = 0.94f) + fadeOut(tween(160)))
+                        (fadeIn(tween(320)) + scaleIn(initialScale = 0.96f))
+                            .togetherWith(fadeOut(tween(180)) + scaleOut(targetScale = 1.02f))
                     },
                     label = "cine_hero_stage_anim",
                 ) { activeTheme ->
-                    CinematicHeroStage(
-                        theme = activeTheme,
-                        progress = (status as? UpdaterStatus.Downloading)?.progress,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(172.dp),
-                    )
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(18.dp)),
+                    ) {
+                        CinematicFullScreenBackdrop(
+                            theme = activeTheme,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.Black.copy(alpha = 0.52f),
+                            border = BorderStroke(0.8.dp, palette.primary.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(10.dp),
+                        ) {
+                            Text(
+                                text = "${palette.shortLabel.uppercase()} · 3-LAYER LIVE",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    letterSpacing = 0.8.sp,
+                                    fontSize = 10.sp,
+                                ),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
 
                 // Codename + theme subtitle
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = if (isGeneratingVisual) "SYNTHESIZING NEW VISUAL…" else blueprint.codename,
                     style = MaterialTheme.typography.titleMedium.copy(
@@ -423,10 +453,19 @@ fun SciFiInstallDeck(
                                     animationSpec = spring(stiffness = Spring.StiffnessLow),
                                     label = "bp_dl_progress",
                                 )
+                                val pct = (st.progress * 100f).toInt().coerceIn(0, 100)
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.displaySmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = Color.White,
+                                )
                                 Text(
                                     text = "Downloading ${st.release.tagName}…",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
+                                    color = primary,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 SegmentedEnergyBar(
@@ -436,9 +475,12 @@ fun SciFiInstallDeck(
                                     tertiary = tertiary,
                                 )
                                 Text(
-                                    text = "${formatBytesSciFi(st.bytesDownloaded)} / ${formatBytesSciFi(st.totalBytes)} · ${formatBytesSciFi(st.speedBytesPerSec)}/s · ${(st.progress * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = Color.White.copy(alpha = 0.82f),
+                                    text = "${formatBytesSciFi(st.bytesDownloaded)} / ${formatBytesSciFi(st.totalBytes)} · ${formatBytesSciFi(st.speedBytesPerSec)}/s",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = Color.White.copy(alpha = 0.85f),
                                 )
                                 TextButton(onClick = onCancelDownload) {
                                     Text("Abort Download", color = Color.White.copy(alpha = 0.85f))
@@ -596,27 +638,66 @@ private fun SegmentedEnergyBar(
     secondary: Color,
     tertiary: Color,
 ) {
-    val segments = 20
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    val clamped = progress.coerceIn(0f, 1f)
+    val shimmerAnim = rememberInfiniteTransition(label = "bar_shimmer")
+    val shimmer by shimmerAnim.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
+        label = "bar_shimmer_x",
+    )
+    val pulse by shimmerAnim.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "bar_edge_pulse",
+    )
+    Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(12.dp),
+            .height(14.dp)
+            .clip(RoundedCornerShape(50)),
     ) {
-        for (i in 0 until segments) {
-            val threshold = (i + 1).toFloat() / segments.toFloat()
-            val active = progress >= threshold - 0.02f
-            val tint = when (i % 3) {
-                0 -> primary
-                1 -> secondary
-                else -> tertiary
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(12.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(if (active) tint else Color.White.copy(alpha = 0.12f)),
+        val w = size.width
+        val h = size.height
+        val radius = h / 2f
+        // Track
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.14f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+        )
+        val fillW = (w * clamped).coerceAtLeast(if (clamped > 0f) h else 0f)
+        if (fillW > 0f) {
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(primary, secondary, tertiary),
+                    startX = 0f,
+                    endX = fillW.coerceAtLeast(1f),
+                ),
+                size = Size(fillW, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+            )
+            // Shimmer streak moving inside filled portion
+            val streakW = (w * 0.16f).coerceAtLeast(24f)
+            val streakX = -streakW + (fillW + streakW) * shimmer
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.45f), Color.Transparent),
+                    startX = streakX,
+                    endX = streakX + streakW,
+                ),
+                size = Size(fillW, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+            )
+            // Glowing pulse beacon on leading edge
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.9f * pulse), primary.copy(alpha = 0.45f * pulse), Color.Transparent),
+                    center = Offset(fillW, h / 2f),
+                    radius = h * 1.4f,
+                ),
+                radius = h * 1.4f,
+                center = Offset(fillW, h / 2f),
             )
         }
     }
