@@ -103,6 +103,7 @@ import com.example.core.UpdateNotificationHelper
 import com.example.ui.components.BuildGameStatus
 import com.example.ui.components.BuildWaitMiniGameSheet
 import com.example.ui.components.ChangelogStore
+import com.example.ui.components.ShareAppSheet
 import com.example.ui.components.UpdateAvailablePopupDialog
 import com.example.ui.components.WhatsNewChangelogSheet
 import com.example.ui.viewmodel.UpdaterViewModel
@@ -375,6 +376,7 @@ private fun StudioShell(
     var updatesInitialSubTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var showArcadeDialog by remember { mutableStateOf(false) }
+    var showShareAppSheet by remember { mutableStateOf(false) }
     val hasCrashReport = remember(context, showSettings) {
         CrashGuard.getLatestCrash(context) != null
     }
@@ -459,7 +461,7 @@ private fun StudioShell(
     }
 
     // Keep app running smoothly in the background when pressing Back on the home screen
-    BackHandler(enabled = activeTab == StudioTab.BUILD && workspacePane == 0 && !showSettings && !drawerState.isOpen && !showArcadeDialog && !showWhatsNewAfterInstall) {
+    BackHandler(enabled = activeTab == StudioTab.BUILD && workspacePane == 0 && !showSettings && !drawerState.isOpen && !showArcadeDialog && !showShareAppSheet && !showWhatsNewAfterInstall) {
         onMoveToBackground()
     }
 
@@ -526,6 +528,9 @@ private fun StudioShell(
                 },
                 onOpenArcade = {
                     showArcadeDialog = true
+                },
+                onShareApp = {
+                    showShareAppSheet = true
                 },
             )
         },
@@ -996,12 +1001,19 @@ private fun StudioShell(
         )
     }
 
-    if (showWhatsNewAfterInstall && availableUpdate == null && !showSettings) {
+    if (showWhatsNewAfterInstall && availableUpdate == null && !showSettings && !showShareAppSheet) {
         WhatsNewChangelogSheet(
             onDismiss = {
                 showWhatsNewAfterInstall = false
                 changelogStore.markLatestSeen()
             },
+        )
+    }
+
+    if (showShareAppSheet) {
+        ShareAppSheet(
+            repoFullName = updaterState.repoFullName,
+            onDismiss = { showShareAppSheet = false },
         )
     }
 }

@@ -59,6 +59,7 @@ import com.example.ui.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Refresh
 import com.example.ui.icons.outlined.RocketLaunch
 import com.example.ui.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
 import com.example.ui.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -121,6 +122,7 @@ import com.example.ui.components.CinematicFullScreenBackdrop
 import com.example.ui.components.ChangelogStore
 import com.example.ui.components.GitHubFeedbackAction
 import com.example.ui.components.SciFiInstallDeck
+import com.example.ui.components.ShareAppSheet
 import com.example.ui.components.WhatsNewChangelogSheet
 import com.example.ui.components.WhatsNewHighlightCard
 import com.example.ui.components.paletteForTheme
@@ -200,6 +202,7 @@ fun UpdaterScreen(
     val changelogStore = remember(context) { ChangelogStore(context) }
     var hasUnseenChangelog by remember { mutableStateOf(changelogStore.hasUnseenLatest()) }
     var showWhatsNew by remember { mutableStateOf(false) }
+    var showShareApp by remember { mutableStateOf(false) }
     val activeCiRun = remember(state.workflowRuns) {
         state.workflowRuns.firstOrNull { it.status == "in_progress" || it.status == "queued" }
     }
@@ -690,6 +693,18 @@ fun UpdaterScreen(
                                 Text("AI Window", color = Color.White)
                             }
                         }
+                        OutlinedButton(
+                            onClick = { showShareApp = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, activePalette.secondary.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("updater_share_app_button"),
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = null, tint = activePalette.secondary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share App (APK or Link)", color = Color.White)
+                        }
                         if (repoDraft.isBlank()) {
                             TextButton(onClick = { subTab = 1 }) {
                                 Text("No release repo selected yet → Open GitHub Updates", color = activePalette.secondary)
@@ -1140,6 +1155,13 @@ fun UpdaterScreen(
                 showWhatsNew = false
                 hasUnseenChangelog = false
             },
+        )
+    }
+
+    if (showShareApp) {
+        ShareAppSheet(
+            repoFullName = state.repoFullName,
+            onDismiss = { showShareApp = false },
         )
     }
 }

@@ -23,6 +23,7 @@ import com.example.ui.icons.automirrored.outlined.Logout
 import com.example.ui.icons.outlined.ContentCopy
 import com.example.ui.icons.outlined.NewReleases
 import com.example.ui.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -65,6 +66,7 @@ import com.example.core.getStoredAppCheckDebugToken
 import com.example.core.saveAppCheckDebugToken
 import com.example.data.model.GeminiModelSpec
 import com.example.ui.components.ChangelogStore
+import com.example.ui.components.ShareAppSheet
 import com.example.ui.components.WhatsNewChangelogSheet
 import com.example.ui.theme.ThemeMode
 import com.google.firebase.auth.FirebaseUser
@@ -98,6 +100,7 @@ fun SettingsSheet(
     val changelogStore = remember(context) { ChangelogStore(context) }
     var hasUnseenChangelog by remember { mutableStateOf(changelogStore.hasUnseenLatest()) }
     var showWhatsNew by remember { mutableStateOf(false) }
+    var showShareApp by remember { mutableStateOf(false) }
 
     LaunchedEffect(BuildConfig.DEBUG, context) {
         if (BuildConfig.DEBUG && appCheckDebugToken.isNullOrBlank()) {
@@ -251,6 +254,43 @@ fun SettingsSheet(
                 }
             }
 
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showShareApp = true }
+                    .testTag("settings_share_app_button"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = "Share App",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Share Application",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Send the APK file or latest download link",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             Text("App Diagnostics", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -395,6 +435,12 @@ fun SettingsSheet(
                 showWhatsNew = false
                 hasUnseenChangelog = false
             },
+        )
+    }
+
+    if (showShareApp) {
+        ShareAppSheet(
+            onDismiss = { showShareApp = false },
         )
     }
 }

@@ -40,6 +40,7 @@ import com.example.ui.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Person
 import com.example.ui.icons.outlined.Savings
 import com.example.ui.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Share
 import com.example.ui.icons.outlined.Storage
 import com.example.ui.icons.outlined.SystemUpdate
 import com.example.ui.icons.outlined.Visibility
@@ -102,6 +103,7 @@ import com.example.data.model.GeminiModelSpec
 import com.example.data.model.StudioProject
 import com.example.data.model.UpdaterStatus
 import com.example.data.model.UpdaterUiState
+import com.example.ui.components.ShareAppSheet
 import com.example.ui.state.GitHubUiState
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.EmeraldSync
@@ -166,6 +168,7 @@ fun ProfileScreen(
     var customDebugTokenInput by remember { mutableStateOf("") }
     var debugTokenSavedMsg by remember { mutableStateOf<String?>(null) }
     var showGitHubTokenDialog by remember { mutableStateOf(false) }
+    var showShareApp by remember { mutableStateOf(false) }
     var copiedKey by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(BuildConfig.DEBUG, context) {
@@ -394,6 +397,18 @@ fun ProfileScreen(
                                             Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
                                             Text(if (hasUpdateBadge) "Review & Install Update" else "Open App Updates")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showShareApp = true },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("profile_share_app_button"),
+                                        ) {
+                                            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Share App (APK or Link)")
                                         }
                                     }
                                 }
@@ -974,6 +989,13 @@ fun ProfileScreen(
                 onSaveGitHubToken(token) { showGitHubTokenDialog = false }
             },
             onDismiss = { showGitHubTokenDialog = false },
+        )
+    }
+
+    if (showShareApp) {
+        ShareAppSheet(
+            repoFullName = updaterState.repoFullName,
+            onDismiss = { showShareApp = false },
         )
     }
 }

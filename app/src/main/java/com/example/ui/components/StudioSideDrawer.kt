@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +78,7 @@ fun StudioSideDrawerContent(
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenArcade: () -> Unit = {},
+    onShareApp: () -> Unit = {},
 ) {
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
@@ -234,6 +236,13 @@ fun StudioSideDrawerContent(
                     selected = false,
                     onClick = { onClose(); onOpenArcade() },
                     testTag = "drawer_arcade",
+                )
+                DrawerItemRow(
+                    icon = Icons.Outlined.Share,
+                    label = "Share app",
+                    selected = false,
+                    onClick = { onClose(); onShareApp() },
+                    testTag = "drawer_share_app",
                 )
             }
 
