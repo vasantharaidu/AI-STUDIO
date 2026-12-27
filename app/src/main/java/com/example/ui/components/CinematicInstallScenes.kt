@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -7,12 +9,13 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -25,8 +28,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -39,14 +44,15 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.R
 import com.example.core.InstallTheme
+import java.util.Calendar
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Distinct, curated palette metadata for each of the 7 full-screen cinematic themes
- * so every update screen looks and feels completely different—never the same shape recolored.
+ * Curated visual palette for each flagship install theme and procedural daily variant.
  */
 data class CinematicThemePalette(
     val theme: InstallTheme,
@@ -59,6 +65,43 @@ data class CinematicThemePalette(
     val tertiary: Color,
     val cardAlpha: Float = 0.72f,
     val isLightSky: Boolean = false,
+)
+
+enum class SceneEffectStyle {
+    STAR_STREAKS,
+    ENERGY_DOTS,
+    WIND_RIBBONS,
+    SPEED_LINES,
+    WELD_FLASH,
+    RADAR_SWEEP,
+    ARC_WAVES,
+    FESTIVAL_LANTERNS,
+    CONFETTI_BURST,
+}
+
+enum class SceneTypographyStyle {
+    ORBITAL_MONO,
+    CINEMATIC_SERIF,
+    TACTICAL_CONDENSED,
+    FESTIVAL_BOLD,
+}
+
+/**
+ * Complete deterministic specification returned by [resolveDailyTheme] for any day of year (1..366).
+ */
+data class InstallThemeSpec(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val dayOfYear: Int,
+    val archetype: InstallTheme,
+    val palette: CinematicThemePalette,
+    val effectStyle: SceneEffectStyle,
+    val typographyStyle: SceneTypographyStyle,
+    val isFestival: Boolean = false,
+    val isHistoric: Boolean = false,
+    val badgeLabel: String = "DAILY",
+    val artworkRes: Int? = artworkResForTheme(archetype),
 )
 
 fun paletteForTheme(theme: InstallTheme): CinematicThemePalette = when (theme) {
@@ -75,11 +118,11 @@ fun paletteForTheme(theme: InstallTheme): CinematicThemePalette = when (theme) {
     InstallTheme.BATTLEFIELD -> CinematicThemePalette(
         theme = theme,
         shortLabel = "Battlefield",
-        topColor = Color(0xFF0E140F),
-        midColor = Color(0xFF1D2218),
-        bottomColor = Color(0xFF281A10),
-        primary = Color(0xFFF59E0B),
-        secondary = Color(0xFF4ADE80),
+        topColor = Color(0xFF0B160D),
+        midColor = Color(0xFF142416),
+        bottomColor = Color(0xFF1E1B12),
+        primary = Color(0xFF4ADE80),
+        secondary = Color(0xFFF59E0B),
         tertiary = Color(0xFFEF4444),
     )
     InstallTheme.SPACE_PETROL -> CinematicThemePalette(
@@ -101,7 +144,7 @@ fun paletteForTheme(theme: InstallTheme): CinematicThemePalette = when (theme) {
         primary = Color(0xFFFB7185),
         secondary = Color(0xFFFACC15),
         tertiary = Color(0xFF22C55E),
-        cardAlpha = 0.80f,
+        cardAlpha = 0.78f,
         isLightSky = true,
     )
     InstallTheme.MOTO_RACING -> CinematicThemePalette(
@@ -136,10 +179,6 @@ fun paletteForTheme(theme: InstallTheme): CinematicThemePalette = when (theme) {
     )
 }
 
-/**
- * Full-screen animated backdrop spanning edge-to-edge behind the entire Update & Installation page.
- * Each of the 7 themes draws a genuinely unique animated environment with distinct geometry.
- */
 fun artworkResForTheme(theme: InstallTheme): Int = when (theme) {
     InstallTheme.ROCKET_MISSION -> R.drawable.img_theme_rocket
     InstallTheme.BATTLEFIELD -> R.drawable.img_theme_battlefield
@@ -148,6 +187,376 @@ fun artworkResForTheme(theme: InstallTheme): Int = when (theme) {
     InstallTheme.MOTO_RACING -> R.drawable.img_theme_moto_race
     InstallTheme.CAR_MANUFACTURING -> R.drawable.img_theme_car_factory
     InstallTheme.JARVIS_CORE -> R.drawable.img_theme_jarvis_core
+}
+
+private data class PaletteAccentShift(
+    val suffix: String,
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+    val topTint: Color,
+    val midTint: Color,
+    val bottomTint: Color,
+)
+
+private val PROCEDURAL_SHIFTS = listOf(
+    PaletteAccentShift("nova", Color(0xFFFF7A18), Color(0xFF38BDF8), Color(0xFFFFE58F), Color(0xFF050A18), Color(0xFF0E1D3A), Color(0xFF1E1930)),
+    PaletteAccentShift("aurora", Color(0xFF34D399), Color(0xFF22D3EE), Color(0xFFA7F3D0), Color(0xFF041413), Color(0xFF0A2A27), Color(0xFF061C26)),
+    PaletteAccentShift("crimson", Color(0xFFFB7185), Color(0xFFFBBF24), Color(0xFFFFE4E6), Color(0xFF180710), Color(0xFF2D1020), Color(0xFF1D0D1A)),
+    PaletteAccentShift("cobalt", Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFFE0F2FE), Color(0xFF060E21), Color(0xFF132248), Color(0xFF191538)),
+    PaletteAccentShift("solar", Color(0xFFFACC15), Color(0xFFFB923C), Color(0xFFFEF08A), Color(0xFF171005), Color(0xFF2C1E0B), Color(0xFF1E130D)),
+    PaletteAccentShift("neon", Color(0xFFE879F9), Color(0xFF22D3EE), Color(0xFFF0ABFC), Color(0xFF0F061C), Color(0xFF211038), Color(0xFF0E162B)),
+    PaletteAccentShift("emerald", Color(0xFF10B981), Color(0xFF84CC16), Color(0xFFD9F99D), Color(0xFF05140D), Color(0xFF0D2818), Color(0xFF162411)),
+    PaletteAccentShift("arctic", Color(0xFF38BDF8), Color(0xFF94A3B8), Color(0xFFF1F5F9), Color(0xFF061322), Color(0xFF122740), Color(0xFF162033)),
+)
+
+private fun fixedCalendarSpec(day: Int): InstallThemeSpec? = when (day) {
+    14, 15 -> InstallThemeSpec(
+        id = "festival_pongal_$day",
+        title = "Pongal & Sankranti Skies",
+        subtitle = "Festive golden wind ribbons and soaring harvest kites",
+        dayOfYear = day,
+        archetype = InstallTheme.KITE_FLYING,
+        palette = paletteForTheme(InstallTheme.KITE_FLYING).copy(shortLabel = "Sankranti"),
+        effectStyle = SceneEffectStyle.WIND_RIBBONS,
+        typographyStyle = SceneTypographyStyle.FESTIVAL_BOLD,
+        isFestival = true,
+        badgeLabel = "FESTIVAL",
+    )
+    26 -> InstallThemeSpec(
+        id = "historic_republic_day",
+        title = "Republic Day Ascent",
+        subtitle = "Tricolor launch plumes rising into dawn orbit",
+        dayOfYear = day,
+        archetype = InstallTheme.ROCKET_MISSION,
+        palette = paletteForTheme(InstallTheme.ROCKET_MISSION).copy(
+            shortLabel = "Republic Day",
+            primary = Color(0xFFFF9933),
+            secondary = Color(0xFFFFFFFF),
+            tertiary = Color(0xFF138808),
+        ),
+        effectStyle = SceneEffectStyle.CONFETTI_BURST,
+        typographyStyle = SceneTypographyStyle.CINEMATIC_SERIF,
+        isHistoric = true,
+        badgeLabel = "HISTORIC",
+    )
+    73 -> InstallThemeSpec(
+        id = "festival_holi",
+        title = "Holi Color Drift",
+        subtitle = "Vibrant festival gusts carrying glowing kites skyward",
+        dayOfYear = day,
+        archetype = InstallTheme.KITE_FLYING,
+        palette = paletteForTheme(InstallTheme.KITE_FLYING).copy(
+            shortLabel = "Holi",
+            primary = Color(0xFFEC4899),
+            secondary = Color(0xFFA855F7),
+            tertiary = Color(0xFF22D3EE),
+        ),
+        effectStyle = SceneEffectStyle.CONFETTI_BURST,
+        typographyStyle = SceneTypographyStyle.FESTIVAL_BOLD,
+        isFestival = true,
+        badgeLabel = "FESTIVAL",
+    )
+    89 -> InstallThemeSpec(
+        id = "festival_ugadi",
+        title = "Ugadi Fresh Horizon",
+        subtitle = "Golden springtime sky currents for a brand-new cycle",
+        dayOfYear = day,
+        archetype = InstallTheme.KITE_FLYING,
+        palette = paletteForTheme(InstallTheme.KITE_FLYING).copy(
+            shortLabel = "Ugadi",
+            primary = Color(0xFFF59E0B),
+            secondary = Color(0xFF22C55E),
+            tertiary = Color(0xFFFB7185),
+        ),
+        effectStyle = SceneEffectStyle.FESTIVAL_LANTERNS,
+        typographyStyle = SceneTypographyStyle.FESTIVAL_BOLD,
+        isFestival = true,
+        badgeLabel = "FESTIVAL",
+    )
+    102 -> InstallThemeSpec(
+        id = "historic_gagarin",
+        title = "Vostok Orbit Tribute",
+        subtitle = "Celebrating Yuri Gagarin's first human spaceflight",
+        dayOfYear = day,
+        archetype = InstallTheme.SPACE_PETROL,
+        palette = paletteForTheme(InstallTheme.SPACE_PETROL).copy(shortLabel = "Cosmonautics"),
+        effectStyle = SceneEffectStyle.ENERGY_DOTS,
+        typographyStyle = SceneTypographyStyle.ORBITAL_MONO,
+        isHistoric = true,
+        badgeLabel = "HISTORIC",
+    )
+    104 -> InstallThemeSpec(
+        id = "festival_tamil_new_year",
+        title = "Puthandu Dawn",
+        subtitle = "Radiant Tamil New Year festival kites and breeze",
+        dayOfYear = day,
+        archetype = InstallTheme.KITE_FLYING,
+        palette = paletteForTheme(InstallTheme.KITE_FLYING).copy(
+            shortLabel = "Tamil NY",
+            primary = Color(0xFFFACC15),
+            secondary = Color(0xFFFB7185),
+            tertiary = Color(0xFF34D399),
+        ),
+        effectStyle = SceneEffectStyle.FESTIVAL_LANTERNS,
+        typographyStyle = SceneTypographyStyle.FESTIVAL_BOLD,
+        isFestival = true,
+        badgeLabel = "FESTIVAL",
+    )
+    112 -> InstallThemeSpec(
+        id = "historic_earth_day",
+        title = "Blue Marble Orbit",
+        subtitle = "Clean orbital telemetry circling a thriving planet",
+        dayOfYear = day,
+        archetype = InstallTheme.JARVIS_CORE,
+        palette = paletteForTheme(InstallTheme.JARVIS_CORE).copy(
+            shortLabel = "Earth Day",
+            primary = Color(0xFF34D399),
+            secondary = Color(0xFF38BDF8),
+            tertiary = Color(0xFF86EFAC),
+        ),
+        effectStyle = SceneEffectStyle.ARC_WAVES,
+        typographyStyle = SceneTypographyStyle.CINEMATIC_SERIF,
+        isHistoric = true,
+        badgeLabel = "HISTORIC",
+    )
+    201 -> InstallThemeSpec(
+        id = "historic_apollo_11",
+        title = "Tranquility Descent",
+        subtitle = "Apollo 11 lunar mission powered descent telemetry",
+        dayOfYear = day,
+        archetype = InstallTheme.ROCKET_MISSION,
+        palette = paletteForTheme(InstallTheme.ROCKET_MISSION).copy(
+            shortLabel = "Apollo 11",
+            primary = Color(0xFFE2E8F0),
+            secondary = Color(0xFFF59E0B),
+            tertiary = Color(0xFF38BDF8),
+        ),
+        effectStyle = SceneEffectStyle.STAR_STREAKS,
+        typographyStyle = SceneTypographyStyle.ORBITAL_MONO,
+        isHistoric = true,
+        badgeLabel = "HISTORIC",
+    )
+    227 -> InstallThemeSpec(
+        id = "historic_independence_day",
+        title = "Independence Sky Salute",
+        subtitle = "Ascending tricolor rocket trail over twilight skies",
+        dayOfYear = day,
+        archetype = InstallTheme.ROCKET_MISSION,
+        palette = paletteForTheme(InstallTheme.ROCKET_MISSION).copy(
+            shortLabel = "Aug 15",
+            primary = Color(0xFFFF9933),
+            secondary = Color(0xFFFFFFFF),
+            tertiary = Color(0xFF138808),
+        ),
+        effectStyle = SceneEffectStyle.CONFETTI_BURST,
+        typographyStyle = SceneTypographyStyle.FESTIVAL_BOLD,
+        isFestival = true,
+        isHistoric = true,
+        badgeLabel = "NATIONAL",
+    )
+    235 -> InstallThemeSpec(
+        id = "historic_chandrayaan_3",
+        title = "Chandrayaan-3 South Pole",
+        subtitle = "Lunar orbital refueling and precision landing honor",
+        dayOfYear = day,
+        archetype = InstallTheme.SPACE_PETROL,
+        palette = paletteForTheme(InstallTheme.SPACE_PETROL).copy(
+            shortLabel = "Chandrayaan-3",
+            primary = Color(0xFFFF9933),
+            secondary = Color(0xFF38BDF8),
+            tertiary = Color(0xFFE2E8F0),
+        ),
+        effectStyle = SceneEffectStyle.ENERGY_DOTS,
+        typographyStyle = SceneTypographyStyle.ORBITAL_MONO,
+        isHistoric = true,
+        badgeLabel = "HISTORIC",
+    )
+    248 -> InstallThemeSpec(
+        id = "festival_onam",
+        title = "Onam Breeze",
+        subtitle = "Sunlit festive clouds and golden soaring kites",
+        dayOfYear = day,
+        archetype = InstallTheme.KITE_FLYING,
+        palette = paletteForTheme(InstallTheme.KITE_FLYING).copy(
+            shortLabel = "Onam",
+            primary = Color(0xFFFACC15),
+            secondary = Color(0xFFF97316),
+            tertiary = Color(0xFF22C55E),
+        ),
+        effectStyle = SceneEffectStyle.WIND_RIBBONS,
+        typographyStyle = SceneTypographyStyle.FESTIVAL_BOLD,
+        isFestival = true,
+        badgeLabel = "FESTIVAL",
+    )
+    275 -> InstallThemeSpec(
+        id = "festival_dussehra",
+        title = "Dussehra Sparks",
+        subtitle = "Golden celebratory sparks across the midnight sky",
+        dayOfYear = day,
+        archetype = InstallTheme.CAR_MANUFACTURING,
+        palette = paletteForTheme(InstallTheme.CAR_MANUFACTURING).copy(
+            shortLabel = "Dussehra",
+            primary = Color(0xFFF59E0B),
+            secondary = Color(0xFFEF4444),
+            tertiary = Color(0xFFFDE047),
+        ),
+        effectStyle = SceneEffectStyle.WELD_FLASH,
+        typographyStyle = SceneTypographyStyle.FESTIVAL_BOLD,
+        isFestival = true,
+        badgeLabel = "FESTIVAL",
+    )
+    293 -> InstallThemeSpec(
+        id = "festival_diwali",
+        title = "Diwali Festival of Lights",
+        subtitle = "Luminous embers and golden lantern glow all screen",
+        dayOfYear = day,
+        archetype = InstallTheme.JARVIS_CORE,
+        palette = paletteForTheme(InstallTheme.JARVIS_CORE).copy(
+            shortLabel = "Diwali",
+            topColor = Color(0xFF140805),
+            midColor = Color(0xFF2A120A),
+            bottomColor = Color(0xFF190A07),
+            primary = Color(0xFFFFB703),
+            secondary = Color(0xFFFB8500),
+            tertiary = Color(0xFFFFE5A3),
+        ),
+        effectStyle = SceneEffectStyle.FESTIVAL_LANTERNS,
+        typographyStyle = SceneTypographyStyle.FESTIVAL_BOLD,
+        isFestival = true,
+        badgeLabel = "DIWALI",
+    )
+    351 -> InstallThemeSpec(
+        id = "historic_first_flight",
+        title = "Kitty Hawk Speedline",
+        subtitle = "From first wing to neon high-velocity machines",
+        dayOfYear = day,
+        archetype = InstallTheme.MOTO_RACING,
+        palette = paletteForTheme(InstallTheme.MOTO_RACING).copy(shortLabel = "First Flight"),
+        effectStyle = SceneEffectStyle.SPEED_LINES,
+        typographyStyle = SceneTypographyStyle.TACTICAL_CONDENSED,
+        isHistoric = true,
+        badgeLabel = "HISTORIC",
+    )
+    359 -> InstallThemeSpec(
+        id = "festival_christmas",
+        title = "Winter Starlight Drop",
+        subtitle = "Midnight starlight parachute supply drop & crisp glow",
+        dayOfYear = day,
+        archetype = InstallTheme.BATTLEFIELD,
+        palette = paletteForTheme(InstallTheme.BATTLEFIELD).copy(
+            shortLabel = "Christmas",
+            topColor = Color(0xFF07161B),
+            midColor = Color(0xFF0F2B28),
+            bottomColor = Color(0xFF1E1014),
+            primary = Color(0xFF34D399),
+            secondary = Color(0xFFEF4444),
+            tertiary = Color(0xFFFDE68A),
+        ),
+        effectStyle = SceneEffectStyle.FESTIVAL_LANTERNS,
+        typographyStyle = SceneTypographyStyle.CINEMATIC_SERIF,
+        isFestival = true,
+        badgeLabel = "FESTIVAL",
+    )
+    else -> null
+}
+
+/**
+ * Deterministic 365-day non-repeating theme resolver.
+ * Priority 1: Festival & Historic dates.
+ * Priority 2: Seeded combination over Archetype x PaletteShift x Effect x Typography
+ * guaranteeing distinct theme IDs for every day in 1..366.
+ */
+fun resolveDailyTheme(dayOfYear: Int): InstallThemeSpec {
+    val safeDay = ((dayOfYear - 1) % 366 + 366) % 366 + 1
+    fixedCalendarSpec(safeDay)?.let { return it }
+
+    // Knuth-style multiplicative hash gives strong day-to-day dispersion without repeats
+    val h = (safeDay * 2654435761L) xor ((safeDay * 7919L) shl 7)
+    val posHash = abs(h)
+    val archetypes = InstallTheme.entries
+    val archetype = archetypes[(safeDay + (posHash % archetypes.size).toInt()) % archetypes.size]
+    val shift = PROCEDURAL_SHIFTS[(safeDay / 7 + (posHash / 13L).toInt()) % PROCEDURAL_SHIFTS.size]
+    val effects = SceneEffectStyle.entries
+    val effect = effects[(safeDay * 3 + (posHash / 29L).toInt()).let { abs(it) } % effects.size]
+    val typoStyles = SceneTypographyStyle.entries
+    val typo = typoStyles[(safeDay + (posHash / 53L).toInt()).let { abs(it) } % typoStyles.size]
+    val basePalette = paletteForTheme(archetype)
+
+    val blendedPalette = basePalette.copy(
+        shortLabel = "${basePalette.shortLabel} D$safeDay",
+        topColor = if (basePalette.isLightSky) basePalette.topColor else shift.topTint,
+        midColor = if (basePalette.isLightSky) basePalette.midColor else shift.midTint,
+        bottomColor = if (basePalette.isLightSky) basePalette.bottomColor else shift.bottomTint,
+        primary = shift.primary,
+        secondary = shift.secondary,
+        tertiary = shift.tertiary,
+    )
+    return InstallThemeSpec(
+        id = "d${safeDay}_${archetype.name.lowercase()}_${shift.suffix}_${effect.name.lowercase()}",
+        title = "${archetype.title} · Day $safeDay",
+        subtitle = "${effect.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }} edition (${shift.suffix.uppercase()})",
+        dayOfYear = safeDay,
+        archetype = archetype,
+        palette = blendedPalette,
+        effectStyle = effect,
+        typographyStyle = typo,
+        badgeLabel = "DAY $safeDay/365",
+        artworkRes = artworkResForTheme(archetype),
+    )
+}
+
+fun resolveTodayInstallTheme(): InstallThemeSpec {
+    val day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+    return resolveDailyTheme(day)
+}
+
+/**
+ * Persists previously shown daily theme IDs in SharedPreferences so repeat tracking survives app restarts.
+ */
+class DailyThemeHistoryStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(
+        "cinematic_daily_themes_v1",
+        Context.MODE_PRIVATE,
+    )
+
+    fun getSeenThemeIds(): Set<String> =
+        prefs.getStringSet(KEY_SEEN_IDS, emptySet())?.toSet() ?: emptySet()
+
+    fun getLastDayOfYear(): Int = prefs.getInt(KEY_LAST_DAY, -1)
+
+    fun recordShownTheme(spec: InstallThemeSpec) {
+        val updated = getSeenThemeIds().toMutableSet().apply {
+            if (size >= 366) clear()
+            add(spec.id)
+        }
+        prefs.edit()
+            .putStringSet(KEY_SEEN_IDS, updated)
+            .putInt(KEY_LAST_DAY, spec.dayOfYear)
+            .putString(KEY_LAST_ID, spec.id)
+            .apply()
+    }
+
+    fun nextUnseenDailySpec(baseDayOfYear: Int = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)): InstallThemeSpec {
+        val seen = getSeenThemeIds()
+        for (offset in 0 until 366) {
+            val candidate = resolveDailyTheme(baseDayOfYear + offset)
+            if (candidate.id !in seen) {
+                recordShownTheme(candidate)
+                return candidate
+            }
+        }
+        val fresh = resolveDailyTheme(baseDayOfYear)
+        prefs.edit().remove(KEY_SEEN_IDS).apply()
+        recordShownTheme(fresh)
+        return fresh
+    }
+
+    private companion object {
+        const val KEY_SEEN_IDS = "seen_theme_ids"
+        const val KEY_LAST_DAY = "last_day_of_year"
+        const val KEY_LAST_ID = "last_theme_id"
+    }
 }
 
 @Composable
@@ -166,42 +575,25 @@ private fun rememberReducedMotion(): Boolean {
     }
 }
 
+/**
+ * Full-screen 3-Layer Multi-Layer Animated Motion Engine:
+ * - Layer 1 (z-0): Rich multi-stop atmospheric gradient + optional high-res WebP drawable with soft parallax drift.
+ * - Layer 2 (z-10): True 60fps independently moving hero subject + physics particles responding to live `progress` (0f..1f).
+ * - Layer 3 (top scrim): Soft radial/vertical vignette keeping foreground HUD & tabular numerals razor sharp.
+ */
 @Composable
 fun CinematicFullScreenBackdrop(
     theme: InstallTheme,
     modifier: Modifier = Modifier,
+    progress: Float? = null,
 ) {
-    val palette = paletteForTheme(theme)
-    val transition = rememberInfiniteTransition(label = "cine_bg_${theme.name}")
-    val t by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
-        label = "cine_t",
-    )
-    val fast by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "cine_fast",
-    )
-    val sway by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "cine_sway",
-    )
-    val stars = remember(theme) {
-        val rng = Random(theme.ordinal * 997 + 17)
-        List(44) { Triple(rng.nextFloat(), rng.nextFloat(), 1.2f + rng.nextFloat() * 2.8f) }
-    }
-
     val context = LocalContext.current
+    val palette = paletteForTheme(theme)
     val reducedMotion = rememberReducedMotion()
     val artworkRes = artworkResForTheme(theme)
     val previewPainter = if (LocalInspectionMode.current) painterResource(artworkRes) else null
 
-    androidx.compose.runtime.LaunchedEffect(theme) {
+    LaunchedEffect(theme) {
         val nextTheme = InstallTheme.entries[(theme.ordinal + 1) % InstallTheme.entries.size]
         val req = ImageRequest.Builder(context)
             .data(artworkResForTheme(nextTheme))
@@ -209,211 +601,110 @@ fun CinematicFullScreenBackdrop(
         context.imageLoader.enqueue(req)
     }
 
-    val kenBurns by if (!reducedMotion) {
+    val transition = rememberInfiniteTransition(label = "cine_engine_${theme.name}")
+    val t by if (!reducedMotion) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Restart),
+            label = "engine_t",
+        )
+    } else {
+        remember { mutableFloatStateOf(0.25f) }
+    }
+    val fast by if (!reducedMotion) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
+            label = "engine_fast",
+        )
+    } else {
+        remember { mutableFloatStateOf(0.25f) }
+    }
+    val sway by if (!reducedMotion) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(3200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "engine_sway",
+        )
+    } else {
+        remember { mutableFloatStateOf(0.5f) }
+    }
+    val drift by if (!reducedMotion) {
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(18000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "cine_kb",
+            label = "engine_drift",
         )
     } else {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        remember { mutableFloatStateOf(0f) }
     }
-    val glowParticles = remember(theme) {
-        val rng = Random(theme.ordinal * 1301 + 73)
-        List(32) { Triple(rng.nextFloat(), rng.nextFloat(), 0.4f + rng.nextFloat() * 0.9f) }
+
+    // Smooth demo progress sweep when live download progress is null so subjects always animate dynamically
+    val effectiveProgress = progress?.coerceIn(0f, 1f) ?: (0.18f + 0.68f * ((sin(t * 2f * PI) + 1.0) / 2.0).toFloat())
+
+    val stars = remember(theme) {
+        val rng = Random(theme.ordinal * 997 + 17)
+        List(52) { Triple(rng.nextFloat(), rng.nextFloat(), 1.0f + rng.nextFloat() * 2.6f) }
     }
-    val motionT = if (reducedMotion) 0.25f else t
-    val motionFast = if (reducedMotion) 0.25f else fast
-    val motionSway = if (reducedMotion) 0.5f else sway
 
     Box(modifier = modifier.fillMaxSize().clipToBounds()) {
-        // Layer 1a: Instant gradient fallback while WebP decodes (zero flash)
+        // Layer 1a: Multi-stop atmospheric gradient fallback (always instant, zero flash)
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
-                brush = Brush.verticalGradient(listOf(palette.topColor, palette.midColor, palette.bottomColor)),
+                brush = Brush.verticalGradient(
+                    colors = listOf(palette.topColor, palette.midColor, palette.bottomColor)
+                ),
                 size = size,
             )
         }
 
-        // Layer 1b: High-resolution 9:16 artwork with continuous 18s Ken Burns zoom & parallax drift
+        // Layer 1b: Optional crisp 9:16 WebP artwork rendered softly behind moving hero layers
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(artworkRes)
                 .crossfade(true)
                 .build(),
-            contentDescription = "${palette.shortLabel} cinematic backdrop",
+            contentDescription = "${palette.shortLabel} cinematic scene backdrop",
             placeholder = previewPainter,
             error = previewPainter,
             contentScale = ContentScale.Crop,
+            alpha = if (palette.isLightSky) 0.56f else 0.44f,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val scale = if (kenBurns < 0.5f) {
-                        1f + (kenBurns / 0.5f) * 0.07f
-                    } else {
-                        1.07f + ((kenBurns - 0.5f) / 0.5f) * 0.03f
-                    }
-                    val txFrac = if (kenBurns < 0.5f) {
-                        -(kenBurns / 0.5f) * 0.012f
-                    } else {
-                        -0.012f + ((kenBurns - 0.5f) / 0.5f) * 0.022f
-                    }
-                    val tyFrac = if (kenBurns < 0.5f) {
-                        -(kenBurns / 0.5f) * 0.015f
-                    } else {
-                        -0.015f + ((kenBurns - 0.5f) / 0.5f) * 0.010f
-                    }
+                    val scale = 1.02f + drift * 0.08f
                     scaleX = scale
                     scaleY = scale
-                    translationX = size.width * txFrac
-                    translationY = size.height * tyFrac
+                    translationX = size.width * ((drift - 0.5f) * 0.024f)
+                    translationY = size.height * ((0.5f - drift) * 0.018f)
                 },
         )
 
-        // Layer 2: Live 60fps BlendMode.Screen particles + theme motion accents + vignette scrim
+        // Layer 2: True 60fps Full-Screen Animated Hero Subject + Physics Particles
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            for (i in glowParticles.indices) {
-                val (px, py, sp) = glowParticles[i]
-                val driftY = if (
-                    theme == InstallTheme.ROCKET_MISSION ||
-                    theme == InstallTheme.BATTLEFIELD ||
-                    theme == InstallTheme.CAR_MANUFACTURING
-                ) {
-                    (py - motionT * sp * 0.95f + 2f) % 1f
-                } else {
-                    (py + motionT * sp * 0.28f) % 1f
-                }
-                val driftX = (px + sin((motionT * 2f + i * 0.43f) * PI).toFloat() * 0.03f + 1f) % 1f
-                val pulseA = 0.18f + 0.24f * kotlin.math.abs(sin((motionFast * 2f + i * 0.7f) * PI).toFloat())
-                val r = (4f + (i % 6) * 4.5f).dp.toPx() * (0.7f + 0.35f * motionSway)
-                val color = when (i % 3) {
-                    0 -> palette.primary
-                    1 -> palette.secondary
-                    else -> palette.tertiary
-                }
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(color.copy(alpha = pulseA), Color.Transparent),
-                        center = Offset(driftX * w, driftY * h),
-                        radius = r,
-                    ),
-                    radius = r,
-                    center = Offset(driftX * w, driftY * h),
-                    blendMode = BlendMode.Screen,
-                )
-            }
-            for ((sx, sy, sr) in stars.take(30)) {
-                val y = ((sy - motionT * 0.38f * (sr / 3f)) % 1f + 1f) % 1f
-                val a = 0.32f + 0.50f * kotlin.math.abs(sin((motionFast * 2f + sx * 9f) * PI).toFloat())
-                drawCircle(
-                    color = palette.tertiary.copy(alpha = a),
-                    radius = (sr * 0.65f).dp.toPx(),
-                    center = Offset(sx * w, y * h),
-                    blendMode = BlendMode.Screen,
-                )
-            }
             when (theme) {
-                InstallTheme.MOTO_RACING -> {
-                    for (i in 0 until 8) {
-                        val sx = ((motionFast * 1.4f + i * 0.22f) % 1f) * w
-                        val sy = h * (0.56f + (i % 4) * 0.10f)
-                        drawLine(
-                            color = (if (i % 2 == 0) palette.primary else palette.secondary).copy(alpha = 0.38f),
-                            start = Offset(sx, sy),
-                            end = Offset(sx - 60.dp.toPx(), sy + 18.dp.toPx()),
-                            strokeWidth = 2.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            blendMode = BlendMode.Screen,
-                        )
-                    }
-                }
-                InstallTheme.JARVIS_CORE -> {
-                    val scanY = motionFast * h
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            listOf(Color.Transparent, palette.primary.copy(alpha = 0.45f), Color.Transparent)
-                        ),
-                        start = Offset(0f, scanY),
-                        end = Offset(w, scanY),
-                        strokeWidth = 2.dp.toPx(),
-                        blendMode = BlendMode.Screen,
-                    )
-                }
-                InstallTheme.KITE_FLYING -> {
-                    for (i in 0 until 3) {
-                        val wy = h * (0.16f + i * 0.15f)
-                        val off = (motionT * w * 1.2f + i * 110f) % (w + 180f) - 90f
-                        val wind = Path().apply {
-                            moveTo(off - 90f, wy)
-                            quadraticBezierTo(off, wy - 20f * motionSway, off + 90f, wy)
-                        }
-                        drawPath(
-                            wind,
-                            Color.White.copy(alpha = 0.34f),
-                            style = Stroke(2.dp.toPx(), cap = StrokeCap.Round),
-                            blendMode = BlendMode.Screen,
-                        )
-                    }
-                }
-                InstallTheme.ROCKET_MISSION -> {
-                    for (i in 0 until 10) {
-                        val px = w * (0.42f + (i % 5) * 0.04f) + sin((motionFast * 3f + i) * PI).toFloat() * 14.dp.toPx()
-                        val py = h * (0.92f - ((motionFast * 0.9f + i * 0.13f) % 0.48f))
-                        drawCircle(
-                            color = palette.primary.copy(alpha = 0.55f),
-                            radius = (2f + (i % 3)).dp.toPx(),
-                            center = Offset(px, py),
-                            blendMode = BlendMode.Screen,
-                        )
-                    }
-                }
-                InstallTheme.BATTLEFIELD -> {
-                    val sweepX = w * (0.15f + 0.70f * motionSway)
-                    drawLine(
-                        brush = Brush.verticalGradient(listOf(palette.primary.copy(alpha = 0.28f), Color.Transparent)),
-                        start = Offset(sweepX, h * 0.65f),
-                        end = Offset(sweepX + (motionSway - 0.5f) * 140.dp.toPx(), 0f),
-                        strokeWidth = 34.dp.toPx(),
-                        blendMode = BlendMode.Screen,
-                    )
-                }
-                InstallTheme.CAR_MANUFACTURING -> {
-                    val flash = if (motionFast > 0.86f || (motionFast > 0.42f && motionFast < 0.49f)) 0.55f else 0.12f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(palette.tertiary.copy(alpha = flash), Color.Transparent),
-                            center = Offset(w * 0.5f, h * 0.56f),
-                            radius = w * 0.36f,
-                        ),
-                        radius = w * 0.36f,
-                        center = Offset(w * 0.5f, h * 0.56f),
-                        blendMode = BlendMode.Screen,
-                    )
-                }
-                InstallTheme.SPACE_PETROL -> {
-                    for (i in 0 until 8) {
-                        val ox = w * (0.2f + (i * 0.09f))
-                        val oy = h * (0.75f - ((motionT * 0.6f + i * 0.14f) % 0.5f))
-                        drawCircle(
-                            color = palette.primary.copy(alpha = 0.42f),
-                            radius = (2.5f + (i % 3)).dp.toPx(),
-                            center = Offset(ox, oy),
-                            blendMode = BlendMode.Screen,
-                        )
-                    }
-                }
+                InstallTheme.ROCKET_MISSION -> drawRocketMissionScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = true)
+                InstallTheme.SPACE_PETROL -> drawSpaceRefuelScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = true)
+                InstallTheme.KITE_FLYING -> drawKiteFlyingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = true)
+                InstallTheme.MOTO_RACING -> drawMotoRacingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = true)
+                InstallTheme.CAR_MANUFACTURING -> drawCarManufacturingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = true)
+                InstallTheme.BATTLEFIELD -> drawBattlefieldDropScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = true)
+                InstallTheme.JARVIS_CORE -> drawJarvisCoreScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = true)
             }
 
-            // Vignette gradient scrim so tabular progress readout & status copy stay razor sharp
+            // Layer 3: Soft vertical vignette scrim for razor-sharp foreground text legibility
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = if (palette.isLightSky) 0.34f else 0.40f),
+                        Color.Black.copy(alpha = if (palette.isLightSky) 0.24f else 0.34f),
                         Color.Transparent,
-                        Color.Black.copy(alpha = if (palette.isLightSky) 0.54f else 0.75f),
+                        Color.Black.copy(alpha = if (palette.isLightSky) 0.48f else 0.70f),
                     )
                 ),
                 size = size,
@@ -422,424 +713,9 @@ fun CinematicFullScreenBackdrop(
     }
 }
 
-private fun DrawScope.drawRocketBackdrop(
-    w: Float, h: Float, t: Float, fast: Float, sway: Float,
-    stars: List<Triple<Float, Float, Float>>, p: CinematicThemePalette,
-) {
-    // Twinkling & scrolling starfield streaming downward as the rocket ascends
-    for ((sx, sy, sr) in stars) {
-        val y = ((sy + t * (0.4f + sr * 0.25f)) % 1f) * h
-        val alpha = (0.35f + 0.55f * ((sin((t * 8f + sx * 20f).toDouble()) + 1.0) / 2.0)).toFloat()
-        drawCircle(Color.White.copy(alpha = alpha), sr, Offset(sx * w, y))
-        if (sr > 2.6f) {
-            drawLine(p.secondary.copy(alpha = 0.22f), Offset(sx * w, y - 26f), Offset(sx * w, y + 6f), 1.4f)
-        }
-    }
-    // Glowing curved Earth horizon at bottom
-    val earthR = w * 1.45f
-    drawCircle(
-        brush = Brush.radialGradient(
-            listOf(p.secondary.copy(alpha = 0.35f), p.secondary.copy(alpha = 0.08f), Color.Transparent),
-            center = Offset(w * 0.5f, h + earthR * 0.80f),
-            radius = earthR * 1.08f,
-        ),
-        radius = earthR * 1.08f,
-        center = Offset(w * 0.5f, h + earthR * 0.80f),
-    )
-    drawCircle(Color(0xFF0A244D), earthR, Offset(w * 0.5f, h + earthR * 0.85f))
-    // Orbiting mini satellite near top
-    val satX = (t * 1.3f % 1.2f - 0.1f) * w
-    val satY = h * 0.12f + sin(t * 2f * PI).toFloat() * 14.dp.toPx()
-    drawRect(p.secondary.copy(alpha = 0.7f), Offset(satX - 16.dp.toPx(), satY - 3.dp.toPx()), Size(32.dp.toPx(), 6.dp.toPx()))
-    drawCircle(Color.White, 4.dp.toPx(), Offset(satX, satY))
-    // Billowing rocket launch smoke plumes at bottom corners
-    for (i in 0..9) {
-        val cx = (i / 9f) * w + (sway - 0.5f) * 28.dp.toPx()
-        val cy = h * 0.94f - ((i % 3) * 18.dp.toPx()) + sin((fast * 2f * PI + i).toDouble()).toFloat() * 10.dp.toPx()
-        val r = (52 + (i % 4) * 18).dp.toPx()
-        drawCircle(
-            color = if (i in 3..6) p.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.10f),
-            radius = r,
-            center = Offset(cx, cy),
-        )
-    }
-    // Launch gantry tower silhouette on left edge
-    val towerX = w * 0.08f
-    drawLine(Color(0xFF334155).copy(alpha = 0.55f), Offset(towerX, h), Offset(towerX, h * 0.42f), 4.dp.toPx())
-    drawLine(Color(0xFF334155).copy(alpha = 0.45f), Offset(towerX + 18.dp.toPx(), h), Offset(towerX + 18.dp.toPx(), h * 0.45f), 2.5.dp.toPx())
-    for (k in 0..8) {
-        val ry = h * (0.45f + k * 0.065f)
-        drawLine(Color(0xFF475569).copy(alpha = 0.35f), Offset(towerX, ry), Offset(towerX + 18.dp.toPx(), ry + 14.dp.toPx()), 1.5.dp.toPx())
-    }
-}
-
-private fun DrawScope.drawBattlefieldBackdrop(
-    w: Float, h: Float, t: Float, fast: Float, sway: Float,
-    stars: List<Triple<Float, Float, Float>>, p: CinematicThemePalette,
-) {
-    // Sweeping warzone searchlight beams across the full screen
-    for (b in 0..2) {
-        val baseX = w * (0.15f + b * 0.35f)
-        val tipX = w * (0.2f + b * 0.28f) + sin((sway * PI + b * 1.6)).toFloat() * w * 0.32f
-        val beam = Path().apply {
-            moveTo(baseX - 10.dp.toPx(), h)
-            lineTo(tipX - 58.dp.toPx(), 0f)
-            lineTo(tipX + 58.dp.toPx(), 0f)
-            lineTo(baseX + 10.dp.toPx(), h)
-            close()
-        }
-        drawPath(
-            beam,
-            brush = Brush.verticalGradient(listOf(p.primary.copy(alpha = 0.02f), p.primary.copy(alpha = 0.14f))),
-        )
-    }
-    // Tactical range grid + subtle radar rings
-    val step = 44.dp.toPx()
-    var gx = 0f
-    while (gx < w) {
-        drawLine(p.secondary.copy(alpha = 0.06f), Offset(gx, 0f), Offset(gx, h), 1f)
-        gx += step
-    }
-    // Flying helicopter silhouette traversing screen
-    val heliX = ((t * 1.25f) % 1.3f - 0.15f) * w
-    val heliY = h * 0.16f + sin(t * 4f * PI).toFloat() * 8.dp.toPx()
-    drawOval(Color(0xFF1F2937), Offset(heliX - 18.dp.toPx(), heliY - 7.dp.toPx()), Size(36.dp.toPx(), 14.dp.toPx()))
-    drawLine(Color(0xFF374151), Offset(heliX - 38.dp.toPx(), heliY), Offset(heliX - 14.dp.toPx(), heliY), 3.dp.toPx())
-    val rotorSpan = (24 + sin(fast * 24f * PI).toFloat() * 14).dp.toPx()
-    drawLine(p.primary.copy(alpha = 0.8f), Offset(heliX - rotorSpan, heliY - 11.dp.toPx()), Offset(heliX + rotorSpan, heliY - 11.dp.toPx()), 2.dp.toPx())
-    // Tracer bullet streaks across the battlefield
-    for (i in 0..6) {
-        val prog = (fast + i * 0.17f) % 1f
-        val fromLeft = i % 2 == 0
-        val sx = if (fromLeft) prog * w else (1f - prog) * w
-        val sy = h * (0.28f + i * 0.09f) - prog * 40.dp.toPx()
-        val dx = if (fromLeft) 38.dp.toPx() else -38.dp.toPx()
-        drawLine(p.primary.copy(alpha = (1f - prog) * 0.65f), Offset(sx, sy), Offset(sx + dx, sy - 8.dp.toPx()), 2.4.dp.toPx(), StrokeCap.Round)
-    }
-    // Distant rising embers
-    for ((sx, sy, sr) in stars.take(26)) {
-        val ey = ((1f - ((sy + fast * 0.45f) % 1f)) * h)
-        drawCircle(if (sr > 2.5f) p.tertiary.copy(alpha = 0.45f) else p.primary.copy(alpha = 0.45f), sr, Offset(sx * w, ey))
-    }
-    // Jagged mountain ridges at bottom
-    val ridge = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, h * 0.82f)
-        lineTo(w * 0.18f, h * 0.75f)
-        lineTo(w * 0.36f, h * 0.84f)
-        lineTo(w * 0.56f, h * 0.72f)
-        lineTo(w * 0.78f, h * 0.80f)
-        lineTo(w, h * 0.74f)
-        lineTo(w, h)
-        close()
-    }
-    drawPath(ridge, Color(0xFF0A0F0A).copy(alpha = 0.78f))
-    // Distant warm flare glow behind ridge
-    drawCircle(
-        brush = Brush.radialGradient(listOf(p.primary.copy(alpha = 0.28f * (0.6f + 0.4f * sway)), Color.Transparent), Offset(w * 0.78f, h * 0.76f), 140.dp.toPx()),
-        radius = 140.dp.toPx(),
-        center = Offset(w * 0.78f, h * 0.76f),
-    )
-}
-
-private fun DrawScope.drawSpaceFuelBackdrop(
-    w: Float, h: Float, t: Float, fast: Float, sway: Float,
-    stars: List<Triple<Float, Float, Float>>, p: CinematicThemePalette,
-) {
-    // Deep cosmic stars
-    for ((sx, sy, sr) in stars) {
-        val alpha = 0.35f + 0.5f * ((sin((t * 6f + sy * 15f).toDouble()) + 1.0) / 2.0).toFloat()
-        drawCircle(Color.White.copy(alpha = alpha), sr, Offset(sx * w, sy * h))
-    }
-    // Giant ringed planet in upper-right corner
-    val planetC = Offset(w * 0.88f, h * 0.18f)
-    val planetR = 82.dp.toPx()
-    drawCircle(
-        brush = Brush.radialGradient(listOf(Color(0xFF1D4ED8), Color(0xFF0F172A)), Offset(planetC.x - 24f, planetC.y - 24f), planetR * 1.4f),
-        radius = planetR,
-        center = planetC,
-    )
-    rotate(-18f, pivot = planetC) {
-        drawOval(
-            color = p.primary.copy(alpha = 0.42f),
-            topLeft = Offset(planetC.x - planetR * 1.65f, planetC.y - 22.dp.toPx()),
-            size = Size(planetR * 3.3f, 44.dp.toPx()),
-            style = Stroke(width = 6.dp.toPx()),
-        )
-    }
-    // Floating orbital fuel bubbles rising diagonally across screen
-    for (i in 0..14) {
-        val prog = (t + i * 0.08f) % 1f
-        val bx = ((i * 73f + sin(prog * 2 * PI).toFloat() * 24f) % w)
-        val by = h - prog * h
-        val br = (5 + (i % 4) * 4).dp.toPx()
-        drawCircle(p.primary.copy(alpha = 0.14f), br, Offset(bx, by))
-        drawCircle(p.secondary.copy(alpha = 0.38f), br, Offset(bx, by), style = Stroke(1.4.dp.toPx()))
-    }
-    // Subtle orbital station solar panel wing along bottom-left
-    val panelY = h * 0.83f + (sway - 0.5f) * 8.dp.toPx()
-    drawRect(p.primary.copy(alpha = 0.25f), Offset(-10f, panelY), Size(w * 0.34f, 22.dp.toPx()))
-    for (k in 0..5) {
-        val px = k * (w * 0.06f)
-        drawLine(p.tertiary.copy(alpha = 0.32f), Offset(px, panelY), Offset(px, panelY + 22.dp.toPx()), 1.5f)
-    }
-    // Curved glowing energy hose sweeping edge to edge at bottom
-    val hose = Path().apply {
-        moveTo(0f, h * 0.90f)
-        cubicTo(w * 0.3f, h * 0.72f + sway * 24f, w * 0.7f, h * 0.96f - sway * 24f, w, h * 0.80f)
-    }
-    drawPath(hose, p.primary.copy(alpha = 0.28f), style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
-    drawPath(
-        hose,
-        p.secondary.copy(alpha = 0.65f),
-        style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 24f), -fast * 160f)),
-    )
-}
-
-private fun DrawScope.drawKiteFestivalBackdrop(
-    w: Float, h: Float, t: Float, fast: Float, sway: Float, p: CinematicThemePalette,
-) {
-    // Warm golden glowing sun with soft sunbeams spreading across the full sky
-    val sunC = Offset(w * 0.80f, h * 0.14f)
-    drawCircle(
-        brush = Brush.radialGradient(listOf(Color(0xFFFFF7B2), Color(0xFFFDE047).copy(alpha = 0.45f), Color.Transparent), sunC, 165.dp.toPx()),
-        radius = 165.dp.toPx(),
-        center = sunC,
-    )
-    drawCircle(Color(0xFFFEF08A), 34.dp.toPx(), sunC)
-    // Fluffy drifting white cumulus clouds across full width
-    for (c in 0..4) {
-        val cx = (((c * 0.28f + t * (0.14f + (c % 2) * 0.06f)) % 1.35f) - 0.18f) * w
-        val cy = h * (0.14f + c * 0.12f)
-        val sc = 0.75f + (c % 3) * 0.22f
-        val cloudColor = Color.White.copy(alpha = 0.48f)
-        drawCircle(cloudColor, 30.dp.toPx() * sc, Offset(cx, cy))
-        drawCircle(cloudColor, 38.dp.toPx() * sc, Offset(cx + 28.dp.toPx() * sc, cy - 8.dp.toPx() * sc))
-        drawCircle(cloudColor, 26.dp.toPx() * sc, Offset(cx + 58.dp.toPx() * sc, cy))
-    }
-    // Sweeping wind ribbons going all across the screen
-    for (r in 0..4) {
-        val ry = h * (0.20f + r * 0.14f)
-        val offsetX = ((t * 1.4f + r * 0.22f) % 1.4f - 0.2f) * w
-        val wind = Path().apply {
-            moveTo(offsetX - 90.dp.toPx(), ry)
-            cubicTo(
-                offsetX - 30.dp.toPx(), ry - 18.dp.toPx() * (sway - 0.3f),
-                offsetX + 30.dp.toPx(), ry + 18.dp.toPx() * (sway - 0.3f),
-                offsetX + 95.dp.toPx(), ry,
-            )
-        }
-        drawPath(wind, Color.White.copy(alpha = 0.35f), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-    }
-    // Multiple colorful floating kites high & low across the whole screen
-    val kiteColors = listOf(Color(0xFFFB7185), Color(0xFFFACC15), Color(0xFFA855F7), Color(0xFF10B981))
-    val anchors = listOf(Offset(w * 0.16f, h * 0.88f), Offset(w * 0.84f, h * 0.88f), Offset(w * 0.50f, h * 0.90f), Offset(w * 0.32f, h * 0.89f))
-    val spots = listOf(Offset(w * 0.18f, h * 0.24f), Offset(w * 0.76f, h * 0.34f), Offset(w * 0.85f, h * 0.58f), Offset(w * 0.14f, h * 0.56f))
-    for (i in kiteColors.indices) {
-        val kc = Offset(
-            spots[i].x + sin((sway * 2f * PI + i * 1.3)).toFloat() * 18.dp.toPx(),
-            spots[i].y + cos((sway * PI + i * 0.9)).toFloat() * 12.dp.toPx(),
-        )
-        // Curved kite string
-        val str = Path().apply {
-            moveTo(anchors[i].x, anchors[i].y)
-            quadraticBezierTo((anchors[i].x + kc.x) * 0.5f + 22f, (anchors[i].y + kc.y) * 0.5f, kc.x, kc.y + 18.dp.toPx())
-        }
-        drawPath(str, Color.White.copy(alpha = 0.45f), style = Stroke(1.3.dp.toPx()))
-        // Diamond kite
-        val kp = Path().apply {
-            moveTo(kc.x, kc.y - 22.dp.toPx())
-            lineTo(kc.x + 17.dp.toPx(), kc.y)
-            lineTo(kc.x, kc.y + 22.dp.toPx())
-            lineTo(kc.x - 17.dp.toPx(), kc.y)
-            close()
-        }
-        drawPath(kp, kiteColors[i].copy(alpha = 0.86f))
-        drawLine(Color.White.copy(alpha = 0.75f), Offset(kc.x, kc.y - 22.dp.toPx()), Offset(kc.x, kc.y + 22.dp.toPx()), 1.4.dp.toPx())
-        drawLine(Color.White.copy(alpha = 0.75f), Offset(kc.x - 17.dp.toPx(), kc.y), Offset(kc.x + 17.dp.toPx(), kc.y), 1.4.dp.toPx())
-        // Fluttering tail
-        val tail = Path().apply {
-            moveTo(kc.x, kc.y + 22.dp.toPx())
-            quadraticBezierTo(kc.x + sin(fast * 2f * PI + i).toFloat() * 14.dp.toPx(), kc.y + 40.dp.toPx(), kc.x - 6.dp.toPx(), kc.y + 56.dp.toPx())
-        }
-        drawPath(tail, kiteColors[i].copy(alpha = 0.72f), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-    }
-    // Birds gliding in sky
-    for (b in 0..3) {
-        val bx = ((t * 0.9f + b * 0.25f) % 1.2f - 0.1f) * w
-        val by = h * (0.20f + (b % 2) * 0.08f)
-        drawLine(Color(0xFF0C4A6E).copy(alpha = 0.45f), Offset(bx - 8.dp.toPx(), by - 3.dp.toPx()), Offset(bx, by), 2f)
-        drawLine(Color(0xFF0C4A6E).copy(alpha = 0.45f), Offset(bx, by), Offset(bx + 8.dp.toPx(), by - 3.dp.toPx()), 2f)
-    }
-    // Rolling green meadow hills across bottom of screen
-    val backHill = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, h * 0.85f)
-        quadraticBezierTo(w * 0.30f, h * 0.76f, w * 0.60f, h * 0.85f)
-        quadraticBezierTo(w * 0.85f, h * 0.90f, w, h * 0.80f)
-        lineTo(w, h)
-        close()
-    }
-    drawPath(backHill, Color(0xFF16A34A).copy(alpha = 0.82f))
-    val frontHill = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, h * 0.90f)
-        quadraticBezierTo(w * 0.50f, h * 0.83f, w, h * 0.92f)
-        lineTo(w, h)
-        close()
-    }
-    drawPath(frontHill, Color(0xFF15803D))
-}
-
-private fun DrawScope.drawMotoRacingBackdrop(
-    w: Float, h: Float, t: Float, fast: Float, sway: Float, p: CinematicThemePalette,
-) {
-    val horizonY = h * 0.38f
-    // Glowing synthwave sunset sphere behind vanishing point
-    drawCircle(
-        brush = Brush.verticalGradient(listOf(p.tertiary.copy(alpha = 0.55f), p.primary.copy(alpha = 0.42f), Color.Transparent)),
-        radius = 105.dp.toPx(),
-        center = Offset(w * 0.5f, horizonY - 12.dp.toPx()),
-    )
-    // Neon asphalt highway perspective trapezoid
-    val road = Path().apply {
-        moveTo(w * 0.44f, horizonY)
-        lineTo(w * 0.56f, horizonY)
-        lineTo(w * 1.18f, h)
-        lineTo(-w * 0.18f, h)
-        close()
-    }
-    drawPath(road, Color(0xFF0A0614).copy(alpha = 0.72f))
-    // Perspective lane grid lines fanning outward
-    for (i in -5..5) {
-        val sx = w * 0.5f + i * 9.dp.toPx()
-        val ex = w * 0.5f + i * 92.dp.toPx()
-        val col = if (i == 0) p.tertiary else if (i % 2 == 0) p.primary else p.secondary
-        drawLine(col.copy(alpha = 0.48f), Offset(sx, horizonY), Offset(ex, h), if (i == 0) 3.dp.toPx() else 1.8.dp.toPx())
-    }
-    // Scrolling horizontal road speed bars accelerating toward viewer
-    for (k in 0..8) {
-        val d = ((fast + k / 9f) % 1f)
-        val y = horizonY + d * d * (h - horizonY)
-        drawLine(p.secondary.copy(alpha = d * 0.45f), Offset(0f, y), Offset(w, y), (1f + d * 2.5f).dp.toPx())
-    }
-    // Blazing edge speed-streaks rushing past both sides
-    for (s in 0..10) {
-        val prog = (fast * 1.4f + s * 0.13f) % 1f
-        val left = s % 2 == 0
-        val y = h * (0.06f + (s / 11f) * 0.88f)
-        val xStart = if (left) (1f - prog) * w * 0.25f else w - (1f - prog) * w * 0.25f
-        val len = 36.dp.toPx() + prog * 48.dp.toPx()
-        drawLine(
-            color = (if (left) p.secondary else p.primary).copy(alpha = (1f - prog) * 0.55f),
-            start = Offset(xStart, y),
-            end = Offset(if (left) xStart - len else xStart + len, y),
-            strokeWidth = 2.4.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-    }
-}
-
-private fun DrawScope.drawCarFactoryBackdrop(
-    w: Float, h: Float, t: Float, fast: Float, sway: Float, p: CinematicThemePalette,
-) {
-    // Industrial blueprint grid
-    val step = 34.dp.toPx()
-    var x = 0f
-    while (x < w) { drawLine(p.secondary.copy(alpha = 0.08f), Offset(x, 0f), Offset(x, h), 1f); x += step }
-    var y = 0f
-    while (y < h) { drawLine(p.secondary.copy(alpha = 0.08f), Offset(0f, y), Offset(w, y), 1f); y += step }
-    // Overhead factory gantry truss beams
-    drawRect(Color(0xFF1E293B).copy(alpha = 0.72f), Offset(0f, h * 0.04f), Size(w, 16.dp.toPx()))
-    for (k in 0..12) {
-        val tx = k * (w / 12f)
-        drawLine(p.primary.copy(alpha = 0.35f), Offset(tx, h * 0.04f), Offset(tx + w / 24f, h * 0.04f + 16.dp.toPx()), 1.6.dp.toPx())
-    }
-    // Sweeping spotlight cones from ceiling
-    for (l in 0..1) {
-        val cx = w * (0.28f + l * 0.44f)
-        val cone = Path().apply {
-            moveTo(cx - 12.dp.toPx(), h * 0.06f)
-            lineTo(cx - 115.dp.toPx(), h * 0.90f)
-            lineTo(cx + 115.dp.toPx(), h * 0.90f)
-            lineTo(cx + 12.dp.toPx(), h * 0.06f)
-            close()
-        }
-        drawPath(cone, Brush.verticalGradient(listOf(p.secondary.copy(alpha = 0.14f), Color.Transparent)))
-    }
-    // Conveyor track with scrolling caution stripes along bottom
-    val trackY = h * 0.90f
-    drawRect(Color(0xFF0F172A), Offset(0f, trackY), Size(w, h - trackY))
-    val stripeShift = (fast * 80.dp.toPx()) % 40.dp.toPx()
-    var sx = -40.dp.toPx() + stripeShift
-    while (sx < w + 40.dp.toPx()) {
-        val st = Path().apply {
-            moveTo(sx, trackY)
-            lineTo(sx + 18.dp.toPx(), trackY)
-            lineTo(sx + 6.dp.toPx(), trackY + 14.dp.toPx())
-            lineTo(sx - 12.dp.toPx(), trackY + 14.dp.toPx())
-            close()
-        }
-        drawPath(st, p.primary.copy(alpha = 0.55f))
-        sx += 40.dp.toPx()
-    }
-    // Cascading welding spark particles showering across screen
-    val sparkCenter = Offset(w * (0.5f + (sway - 0.5f) * 0.42f), h * 0.36f)
-    for (i in 0..14) {
-        val prog = (fast + i * 0.11f) % 1f
-        val ang = (i * 29.0 + sway * 40.0) * PI / 180.0
-        val dist = prog * 180.dp.toPx()
-        val px = sparkCenter.x + cos(ang).toFloat() * dist
-        val py = sparkCenter.y + sin(ang).toFloat() * dist + prog * prog * 140.dp.toPx()
-        drawCircle(
-            color = (if (i % 2 == 0) p.primary else p.tertiary).copy(alpha = (1f - prog) * 0.78f),
-            radius = (2.8f - prog * 1.6f).coerceAtLeast(1f).dp.toPx(),
-            center = Offset(px, py),
-        )
-    }
-}
-
-private fun DrawScope.drawJarvisBackdrop(
-    w: Float, h: Float, t: Float, fast: Float, sway: Float, p: CinematicThemePalette,
-) {
-    val c = Offset(w * 0.5f, h * 0.38f)
-    // Subtle holographic globe rings spanning the entire viewport
-    for (r in 1..5) {
-        val rad = w * (0.18f + r * 0.16f)
-        drawCircle(p.primary.copy(alpha = 0.10f), rad, c, style = Stroke(1.2.dp.toPx()))
-    }
-    // Sweeping vertical holographic scanline across full screen
-    val scanY = t * h
-    drawRect(
-        brush = Brush.verticalGradient(listOf(Color.Transparent, p.primary.copy(alpha = 0.18f), Color.Transparent), startY = scanY - 40.dp.toPx(), endY = scanY + 40.dp.toPx()),
-        topLeft = Offset(0f, scanY - 40.dp.toPx()),
-        size = Size(w, 80.dp.toPx()),
-    )
-    // Side holographic telemetry bars (left & right edges)
-    for (i in 0..11) {
-        val by = h * (0.14f + i * 0.065f)
-        val len = (18 + ((sin(fast * 2f * PI + i * 0.9).toFloat() + 1f) * 18)).dp.toPx()
-        drawLine(p.primary.copy(alpha = 0.38f), Offset(0f, by), Offset(len, by), 3.dp.toPx(), StrokeCap.Round)
-        drawLine(p.tertiary.copy(alpha = 0.34f), Offset(w, by), Offset(w - len * 0.9f, by), 3.dp.toPx(), StrokeCap.Round)
-    }
-    // Rotating large orbital compass ticks
-    for (k in 0..23) {
-        val ang = ((k * 15f) + t * 360f * 0.25f) * PI / 180.0
-        val r1 = w * 0.44f
-        val r2 = w * (if (k % 3 == 0) 0.50f else 0.47f)
-        drawLine(
-            color = (if (k % 3 == 0) p.tertiary else p.primary).copy(alpha = 0.32f),
-            start = Offset(c.x + cos(ang).toFloat() * r1, c.y + sin(ang).toFloat() * r1),
-            end = Offset(c.x + cos(ang).toFloat() * r2, c.y + sin(ang).toFloat() * r2),
-            strokeWidth = 2.dp.toPx(),
-        )
-    }
-}
-
 /**
- * Distinct custom illustrated centerpiece hero for each theme—replaces the repetitive
- * circle+rings+MaterialIcon so Rocket, Battlefield, Space Fuel, Kite Kids, Moto Race,
- * Car Factory, and Jarvis each have an unmistakable animated focal artwork!
+ * Compact stage renderer showing the exact same independently animated hero subject
+ * for dialogs, preview cards, or banners.
  */
 @Composable
 fun CinematicHeroStage(
@@ -847,266 +723,854 @@ fun CinematicHeroStage(
     progress: Float?,
     modifier: Modifier = Modifier,
 ) {
-    val p = paletteForTheme(theme)
+    val palette = paletteForTheme(theme)
+    val reducedMotion = rememberReducedMotion()
     val transition = rememberInfiniteTransition(label = "hero_stage_${theme.name}")
-    val t by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
-        label = "hero_t",
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "hero_p",
-    )
+    val t by if (!reducedMotion) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(4600, easing = LinearEasing), RepeatMode.Restart),
+            label = "hs_t",
+        )
+    } else {
+        remember { mutableFloatStateOf(0.25f) }
+    }
+    val fast by if (!reducedMotion) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+            label = "hs_fast",
+        )
+    } else {
+        remember { mutableFloatStateOf(0.25f) }
+    }
+    val sway by if (!reducedMotion) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "hs_sway",
+        )
+    } else {
+        remember { mutableFloatStateOf(0.5f) }
+    }
+    val stars = remember(theme) {
+        val rng = Random(theme.ordinal * 401 + 13)
+        List(24) { Triple(rng.nextFloat(), rng.nextFloat(), 1.0f + rng.nextFloat() * 2.0f) }
+    }
+    val effectiveProgress = progress?.coerceIn(0f, 1f) ?: (0.25f + 0.55f * sway)
 
-    Canvas(modifier = modifier) {
+    Canvas(modifier = modifier.clipToBounds()) {
         val w = size.width
         val h = size.height
-        val cx = w * 0.5f
-        val cy = h * 0.5f
-        val s = minOf(w, h)
-
         when (theme) {
-            InstallTheme.ROCKET_MISSION -> {
-                val bob = (pulse - 0.5f) * 10.dp.toPx()
-                val ry = cy + bob
-                // Thruster exhaust flame plume
-                val flame = Path().apply {
-                    moveTo(cx - 11.dp.toPx(), ry + 24.dp.toPx())
-                    lineTo(cx, ry + (56 + pulse * 18).dp.toPx())
-                    lineTo(cx + 11.dp.toPx(), ry + 24.dp.toPx())
-                    close()
-                }
-                drawPath(flame, Brush.verticalGradient(listOf(p.tertiary, p.primary, Color.Transparent)))
-                // Fins
-                val lFin = Path().apply {
-                    moveTo(cx - 16.dp.toPx(), ry + 10.dp.toPx())
-                    lineTo(cx - 32.dp.toPx(), ry + 32.dp.toPx())
-                    lineTo(cx - 14.dp.toPx(), ry + 24.dp.toPx())
-                    close()
-                }
-                val rFin = Path().apply {
-                    moveTo(cx + 16.dp.toPx(), ry + 10.dp.toPx())
-                    lineTo(cx + 32.dp.toPx(), ry + 32.dp.toPx())
-                    lineTo(cx + 14.dp.toPx(), ry + 24.dp.toPx())
-                    close()
-                }
-                drawPath(lFin, p.primary)
-                drawPath(rFin, p.primary)
-                // Rocket body + nosecone
-                val body = Path().apply {
-                    moveTo(cx, ry - 48.dp.toPx())
-                    quadraticBezierTo(cx + 22.dp.toPx(), ry - 18.dp.toPx(), cx + 17.dp.toPx(), ry + 24.dp.toPx())
-                    lineTo(cx - 17.dp.toPx(), ry + 24.dp.toPx())
-                    quadraticBezierTo(cx - 22.dp.toPx(), ry - 18.dp.toPx(), cx, ry - 48.dp.toPx())
-                    close()
-                }
-                drawPath(body, Color(0xFFF8FAFC))
-                drawCircle(p.secondary, 8.dp.toPx(), Offset(cx, ry - 10.dp.toPx()))
-                drawCircle(Color.White, 3.dp.toPx(), Offset(cx - 2.dp.toPx(), ry - 12.dp.toPx()))
-                drawLine(p.primary, Offset(cx - 15.dp.toPx(), ry + 12.dp.toPx()), Offset(cx + 15.dp.toPx(), ry + 12.dp.toPx()), 5.dp.toPx())
-            }
+            InstallTheme.ROCKET_MISSION -> drawRocketMissionScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = false)
+            InstallTheme.SPACE_PETROL -> drawSpaceRefuelScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = false)
+            InstallTheme.KITE_FLYING -> drawKiteFlyingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = false)
+            InstallTheme.MOTO_RACING -> drawMotoRacingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = false)
+            InstallTheme.CAR_MANUFACTURING -> drawCarManufacturingScene(w, h, t, fast, sway, effectiveProgress, palette, fullScreen = false)
+            InstallTheme.BATTLEFIELD -> drawBattlefieldDropScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = false)
+            InstallTheme.JARVIS_CORE -> drawJarvisCoreScene(w, h, t, fast, sway, effectiveProgress, stars, palette, fullScreen = false)
+        }
+    }
+}
 
-            InstallTheme.BATTLEFIELD -> {
-                // Tactical Tank silhouette + rotating radar sweep arc
-                drawArc(
-                    brush = Brush.sweepGradient(listOf(Color.Transparent, p.secondary.copy(alpha = 0.42f), Color.Transparent), Offset(cx, cy)),
-                    startAngle = t * 360f, sweepAngle = 70f, useCenter = true,
-                    topLeft = Offset(cx - s * 0.45f, cy - s * 0.45f), size = Size(s * 0.9f, s * 0.9f),
-                )
-                drawCircle(p.secondary.copy(alpha = 0.4f), s * 0.44f, Offset(cx, cy), style = Stroke(1.5.dp.toPx()))
-                // Tank barrel + recoil
-                val recoil = pulse * 4.dp.toPx()
-                drawLine(Color(0xFF94A3B8), Offset(cx, cy - 6.dp.toPx()), Offset(cx + 48.dp.toPx() - recoil, cy - 16.dp.toPx()), 6.dp.toPx(), StrokeCap.Round)
-                // Muzzle blast flash
-                if (pulse > 0.78f) {
-                    drawCircle(p.primary, (8 + (pulse - 0.78f) * 35).dp.toPx(), Offset(cx + 50.dp.toPx() - recoil, cy - 17.dp.toPx()))
-                }
-                // Turret dome & armored chassis
-                drawRoundRect(Color(0xFF4B5538), Offset(cx - 26.dp.toPx(), cy - 16.dp.toPx()), Size(44.dp.toPx(), 20.dp.toPx()), CornerRadius(8.dp.toPx()))
-                drawRoundRect(Color(0xFF364028), Offset(cx - 42.dp.toPx(), cy + 4.dp.toPx()), Size(84.dp.toPx(), 20.dp.toPx()), CornerRadius(6.dp.toPx()))
-                // Treads / wheels
-                drawRoundRect(Color(0xFF111827), Offset(cx - 44.dp.toPx(), cy + 20.dp.toPx()), Size(88.dp.toPx(), 16.dp.toPx()), CornerRadius(8.dp.toPx()))
-                for (i in 0..4) {
-                    drawCircle(p.primary.copy(alpha = 0.85f), 4.5.dp.toPx(), Offset(cx - 32.dp.toPx() + i * 16.dp.toPx(), cy + 28.dp.toPx()))
-                }
-            }
+// =================================================================================================
+// 1. ROCKET MISSION: Vibrating climbing rocket, flickering booster flame, smoke plumes & star streaks
+// =================================================================================================
+private fun DrawScope.drawRocketMissionScene(
+    w: Float, h: Float, t: Float, fast: Float, sway: Float, progress: Float,
+    stars: List<Triple<Float, Float, Float>>, p: CinematicThemePalette, fullScreen: Boolean,
+) {
+    // Parallax starfield streaming downward as rocket accelerates upward
+    for ((sx, sy, sr) in stars) {
+        val speed = 0.55f + (sr / 2.6f) * (0.9f + progress * 0.9f)
+        val y = ((sy + t * speed) % 1f) * h
+        val streak = (sr * (4f + progress * 10f)).dp.toPx()
+        drawLine(
+            color = Color.White.copy(alpha = 0.25f + (sr / 4f) * 0.45f),
+            start = Offset(sx * w, y - streak),
+            end = Offset(sx * w, y),
+            strokeWidth = (sr * 0.5f).dp.toPx(),
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Screen,
+        )
+    }
 
-            InstallTheme.SPACE_PETROL -> {
-                val floatY = (pulse - 0.5f) * 8.dp.toPx()
-                // Astronaut (left) with helmet visor, suit body, jetpack
-                val ax = cx - 34.dp.toPx()
-                val ay = cy + floatY
-                drawRoundRect(Color(0xFF94A3B8), Offset(ax - 22.dp.toPx(), ay - 6.dp.toPx()), Size(14.dp.toPx(), 26.dp.toPx()), CornerRadius(4.dp.toPx()))
-                drawRoundRect(Color(0xFFF1F5F9), Offset(ax - 12.dp.toPx(), ay - 2.dp.toPx()), Size(24.dp.toPx(), 30.dp.toPx()), CornerRadius(10.dp.toPx()))
-                drawCircle(Color.White, 14.dp.toPx(), Offset(ax, ay - 16.dp.toPx()))
-                drawOval(Color(0xFF0EA5E9), Offset(ax - 5.dp.toPx(), ay - 23.dp.toPx()), Size(16.dp.toPx(), 12.dp.toPx()))
-                // Curved fuel hose transferring glowing droplets
-                val nozzle = Offset(ax + 24.dp.toPx(), ay + 4.dp.toPx())
-                val tank = Offset(cx + 30.dp.toPx(), cy - 2.dp.toPx())
-                val hose = Path().apply {
-                    moveTo(ax + 10.dp.toPx(), ay + 10.dp.toPx())
-                    quadraticBezierTo(cx - 2.dp.toPx(), cy + 32.dp.toPx(), tank.x - 16.dp.toPx(), tank.y + 4.dp.toPx())
-                }
-                drawPath(hose, p.secondary, style = Stroke(3.5.dp.toPx(), cap = StrokeCap.Round))
-                for (i in 0..3) {
-                    val f = (t + i * 0.25f) % 1f
-                    val dx = nozzle.x + (tank.x - 16.dp.toPx() - nozzle.x) * f
-                    val dy = nozzle.y + (tank.y - nozzle.y) * f
-                    drawCircle(p.primary, 4.dp.toPx(), Offset(dx, dy))
-                }
-                // Spacecraft Fuel Tank (right) with animated liquid level!
-                val fillPct = progress ?: (0.25f + 0.7f * pulse)
-                val tankLeft = cx + 16.dp.toPx()
-                val tankTop = cy - 30.dp.toPx()
-                val tankW = 34.dp.toPx()
-                val tankH = 60.dp.toPx()
-                drawRoundRect(Color(0xFF0F172A), Offset(tankLeft, tankTop), Size(tankW, tankH), CornerRadius(10.dp.toPx()))
-                val fillH = (tankH - 8.dp.toPx()) * fillPct.coerceIn(0.05f, 1f)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(listOf(p.secondary, p.primary)),
-                    topLeft = Offset(tankLeft + 4.dp.toPx(), tankTop + tankH - 4.dp.toPx() - fillH),
-                    size = Size(tankW - 8.dp.toPx(), fillH),
-                    cornerRadius = CornerRadius(6.dp.toPx()),
-                )
-                drawRoundRect(p.tertiary, Offset(tankLeft, tankTop), Size(tankW, tankH), CornerRadius(10.dp.toPx()), style = Stroke(2.dp.toPx()))
-            }
+    // Subtle Earth horizon arc at bottom during full-screen climb
+    if (fullScreen) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(p.secondary.copy(alpha = 0.30f), Color.Transparent),
+                center = Offset(w * 0.5f, h * 1.15f),
+                radius = w * 0.95f,
+            ),
+            radius = w * 0.95f,
+            center = Offset(w * 0.5f, h * 1.15f),
+            blendMode = BlendMode.Screen,
+        )
+    }
 
-            InstallTheme.KITE_FLYING -> {
-                // Two kids on a sunny meadow flying a giant bright hero kite!
-                val hill = Path().apply {
-                    moveTo(0f, h)
-                    quadraticBezierTo(cx, cy + 32.dp.toPx(), w, h)
-                    close()
-                }
-                drawPath(hill, Color(0xFF15803D))
-                val kx = cx + 18.dp.toPx() + sin(t * 2f * PI).toFloat() * 14.dp.toPx()
-                val ky = cy - 26.dp.toPx() + (pulse - 0.5f) * 10.dp.toPx()
-                // Kid 1 silhouette
-                val k1 = Offset(cx - 26.dp.toPx(), cy + 34.dp.toPx())
-                drawCircle(Color(0xFF0F172A), 7.dp.toPx(), Offset(k1.x, k1.y - 16.dp.toPx()))
-                drawLine(Color(0xFF0F172A), Offset(k1.x, k1.y - 9.dp.toPx()), Offset(k1.x, k1.y + 8.dp.toPx()), 5.dp.toPx(), StrokeCap.Round)
-                drawLine(Color(0xFF0F172A), Offset(k1.x, k1.y - 4.dp.toPx()), Offset(k1.x + 12.dp.toPx(), k1.y - 14.dp.toPx()), 3.5.dp.toPx(), StrokeCap.Round)
-                // Kid 2 silhouette
-                val k2 = Offset(cx - 4.dp.toPx(), cy + 38.dp.toPx())
-                drawCircle(Color(0xFF1E293B), 6.dp.toPx(), Offset(k2.x, k2.y - 14.dp.toPx()))
-                drawLine(Color(0xFF1E293B), Offset(k2.x, k2.y - 8.dp.toPx()), Offset(k2.x, k2.y + 6.dp.toPx()), 4.5.dp.toPx(), StrokeCap.Round)
-                // Kite string
-                drawLine(Color.White, Offset(k1.x + 12.dp.toPx(), k1.y - 14.dp.toPx()), Offset(kx, ky + 24.dp.toPx()), 1.8.dp.toPx())
-                // Bright colorful hero kite
-                val kp = Path().apply {
-                    moveTo(kx, ky - 26.dp.toPx())
-                    lineTo(kx + 22.dp.toPx(), ky)
-                    lineTo(kx, ky + 26.dp.toPx())
-                    lineTo(kx - 22.dp.toPx(), ky)
-                    close()
-                }
-                drawPath(kp, Brush.linearGradient(listOf(p.primary, p.secondary)))
-                drawLine(Color.White, Offset(kx, ky - 26.dp.toPx()), Offset(kx, ky + 26.dp.toPx()), 2.dp.toPx())
-                drawLine(Color.White, Offset(kx - 22.dp.toPx(), ky), Offset(kx + 22.dp.toPx(), ky), 2.dp.toPx())
-                val tail = Path().apply {
-                    moveTo(kx, ky + 26.dp.toPx())
-                    cubicTo(kx - 14.dp.toPx(), ky + 40.dp.toPx(), kx + 18.dp.toPx(), ky + 48.dp.toPx(), kx - 6.dp.toPx(), ky + 62.dp.toPx())
-                }
-                drawPath(tail, p.secondary, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
-            }
+    val s = minOf(w, h) * (if (fullScreen) 0.28f else 0.42f)
+    val vibX = sin(fast * 16f * PI).toFloat() * 2.4.dp.toPx() * (0.4f + progress * 0.8f)
+    val vibY = cos(fast * 19f * PI).toFloat() * 1.6.dp.toPx()
+    val rx = w * 0.5f + vibX
+    val startY = h * (if (fullScreen) 0.72f else 0.76f)
+    val endY = h * (if (fullScreen) 0.16f else 0.24f)
+    val ry = startY + (endY - startY) * progress + vibY
 
-            InstallTheme.MOTO_RACING -> {
-                // Curving tachometer RPM arc
-                drawArc(Color.White.copy(alpha = 0.16f), 140f, 260f, false, Offset(cx - 56.dp.toPx(), cy - 56.dp.toPx()), Size(112.dp.toPx(), 112.dp.toPx()), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
-                drawArc(Brush.sweepGradient(listOf(p.secondary, p.primary, p.tertiary)), 140f, 90f + 160f * pulse, false, Offset(cx - 56.dp.toPx(), cy - 56.dp.toPx()), Size(112.dp.toPx(), 112.dp.toPx()), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
-                // Superbike wheels + leaning fairing
-                val backW = Offset(cx - 32.dp.toPx(), cy + 16.dp.toPx())
-                val frontW = Offset(cx + 30.dp.toPx(), cy + 16.dp.toPx())
-                drawCircle(Color(0xFF0F172A), 16.dp.toPx(), backW)
-                drawCircle(p.primary, 16.dp.toPx(), backW, style = Stroke(3.5.dp.toPx()))
-                drawCircle(Color(0xFF0F172A), 16.dp.toPx(), frontW)
-                drawCircle(p.secondary, 16.dp.toPx(), frontW, style = Stroke(3.5.dp.toPx()))
-                val bike = Path().apply {
-                    moveTo(backW.x - 4.dp.toPx(), backW.y - 6.dp.toPx())
-                    lineTo(cx - 10.dp.toPx(), cy - 8.dp.toPx())
-                    lineTo(cx + 16.dp.toPx(), cy - 18.dp.toPx())
-                    lineTo(frontW.x + 6.dp.toPx(), frontW.y - 6.dp.toPx())
-                    lineTo(cx + 4.dp.toPx(), cy + 10.dp.toPx())
-                    close()
-                }
-                drawPath(bike, Brush.horizontalGradient(listOf(p.primary, p.secondary)))
-                // Headlight beam & exhaust flame
-                drawCircle(p.tertiary, (6 + pulse * 4).dp.toPx(), Offset(backW.x - 20.dp.toPx(), backW.y - 4.dp.toPx()))
-                val beam = Path().apply {
-                    moveTo(frontW.x + 4.dp.toPx(), cy - 4.dp.toPx())
-                    lineTo(w, cy - 22.dp.toPx())
-                    lineTo(w, cy + 18.dp.toPx())
-                    close()
-                }
-                drawPath(beam, Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.42f), Color.Transparent)))
-            }
+    // Billowing smoke puffs expanding upward across lower half
+    val puffCount = if (fullScreen) 18 else 10
+    for (i in 0 until puffCount) {
+        val phase = (fast + i.toFloat() / puffCount) % 1f
+        val px = w * 0.5f + sin((i * 1.9f + t * 3f)) * (w * (0.06f + phase * 0.28f))
+        val py = (ry + s * 0.9f) + phase * (h - ry) * 0.95f
+        val pr = (18f + phase * 58f).dp.toPx() * (if (fullScreen) 1f else 0.55f)
+        val alpha = (1f - phase) * (0.28f + progress * 0.18f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFE2E8F0).copy(alpha = alpha), p.primary.copy(alpha = alpha * 0.45f), Color.Transparent),
+                center = Offset(px, py),
+                radius = pr,
+            ),
+            radius = pr,
+            center = Offset(px, py),
+            blendMode = BlendMode.Screen,
+        )
+    }
 
-            InstallTheme.CAR_MANUFACTURING -> {
-                // Car chassis body outline on conveyor
-                val carY = cy + 16.dp.toPx()
-                val chassis = Path().apply {
-                    moveTo(cx - 46.dp.toPx(), carY + 12.dp.toPx())
-                    lineTo(cx - 42.dp.toPx(), carY - 4.dp.toPx())
-                    lineTo(cx - 20.dp.toPx(), carY - 22.dp.toPx())
-                    lineTo(cx + 16.dp.toPx(), carY - 22.dp.toPx())
-                    lineTo(cx + 36.dp.toPx(), carY - 4.dp.toPx())
-                    lineTo(cx + 48.dp.toPx(), carY + 12.dp.toPx())
-                    close()
-                }
-                drawPath(chassis, Color(0xFF1E293B))
-                drawPath(chassis, p.secondary, style = Stroke(2.6.dp.toPx()))
-                drawCircle(Color(0xFF0F172A), 10.dp.toPx(), Offset(cx - 26.dp.toPx(), carY + 14.dp.toPx()))
-                drawCircle(Color(0xFF0F172A), 10.dp.toPx(), Offset(cx + 26.dp.toPx(), carY + 14.dp.toPx()))
-                // Left articulated robotic welding arm
-                val weldPt = Offset(cx - 10.dp.toPx() + pulse * 26.dp.toPx(), carY - 22.dp.toPx())
-                drawLine(p.tertiary, Offset(cx - 52.dp.toPx(), cy - 44.dp.toPx()), Offset(cx - 32.dp.toPx(), cy - 26.dp.toPx()), 7.dp.toPx(), StrokeCap.Round)
-                drawLine(Color(0xFFCBD5E1), Offset(cx - 32.dp.toPx(), cy - 26.dp.toPx()), weldPt, 5.dp.toPx(), StrokeCap.Round)
-                drawCircle(p.primary, 5.dp.toPx(), Offset(cx - 32.dp.toPx(), cy - 26.dp.toPx()))
-                // Right robotic arm
-                drawLine(p.tertiary, Offset(cx + 52.dp.toPx(), cy - 44.dp.toPx()), Offset(cx + 34.dp.toPx(), cy - 24.dp.toPx()), 7.dp.toPx(), StrokeCap.Round)
-                drawLine(Color(0xFFCBD5E1), Offset(cx + 34.dp.toPx(), cy - 24.dp.toPx()), Offset(cx + 22.dp.toPx(), carY - 12.dp.toPx()), 5.dp.toPx(), StrokeCap.Round)
-                // Bright arc weld flash + sparks
-                drawCircle(Color.White, (5 + pulse * 6).dp.toPx(), weldPt)
-                for (i in 0..7) {
-                    val a = i * (2 * PI / 8) + t * 8f
-                    val len = (10 + pulse * 14).dp.toPx()
-                    drawLine(p.primary, weldPt, Offset(weldPt.x + cos(a).toFloat() * len, weldPt.y + sin(a).toFloat() * len), 2.dp.toPx())
-                }
-            }
+    // Dynamic flickering booster exhaust flames
+    val flameScale = 0.85f + 0.45f * sin(fast * 14f * PI).toFloat().let { abs(it) } + progress * 0.45f
+    val flameH = s * 0.95f * flameScale
+    val outerFlame = Path().apply {
+        moveTo(rx - s * 0.22f, ry + s * 0.55f)
+        quadraticBezierTo(rx, ry + s * 0.55f + flameH * 1.15f, rx + s * 0.22f, ry + s * 0.55f)
+        close()
+    }
+    drawPath(
+        outerFlame,
+        brush = Brush.verticalGradient(listOf(p.tertiary, p.primary, Color.Transparent), startY = ry + s * 0.5f, endY = ry + s * 0.55f + flameH * 1.1f),
+        blendMode = BlendMode.Screen,
+    )
+    val coreFlame = Path().apply {
+        moveTo(rx - s * 0.11f, ry + s * 0.55f)
+        quadraticBezierTo(rx, ry + s * 0.55f + flameH * 0.65f, rx + s * 0.11f, ry + s * 0.55f)
+        close()
+    }
+    drawPath(coreFlame, Color.White.copy(alpha = 0.92f), blendMode = BlendMode.Screen)
 
-            InstallTheme.JARVIS_CORE -> {
-                // Iconic multi-segment Arc Reactor Iris with triangular core!
-                val outerR = s * 0.45f
-                drawCircle(p.primary.copy(alpha = 0.22f + 0.14f * pulse), outerR, Offset(cx, cy))
-                // 10 radial copper/cyan induction coils
-                for (i in 0 until 10) {
-                    val ang = ((i * 36f) + t * 360f * 0.4f) * PI / 180.0
-                    val r1 = outerR * 0.62f
-                    val r2 = outerR * 0.96f
-                    drawLine(
-                        color = if (i % 2 == 0) p.primary else p.tertiary,
-                        start = Offset(cx + cos(ang).toFloat() * r1, cy + sin(ang).toFloat() * r1),
-                        end = Offset(cx + cos(ang).toFloat() * r2, cy + sin(ang).toFloat() * r2),
-                        strokeWidth = 6.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-                // Counter-rotating segmented inner ring
-                drawArc(p.secondary, -t * 360f, 110f, false, Offset(cx - outerR * 0.56f, cy - outerR * 0.56f), Size(outerR * 1.12f, outerR * 1.12f), style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
-                drawArc(p.primary, -t * 360f + 180f, 110f, false, Offset(cx - outerR * 0.56f, cy - outerR * 0.56f), Size(outerR * 1.12f, outerR * 1.12f), style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
-                // Glowing Triangular Reactor Heart
-                val triR = outerR * (0.34f + 0.04f * pulse)
-                val tri = Path().apply {
-                    moveTo(cx, cy - triR)
-                    lineTo(cx + triR * 0.9f, cy + triR * 0.62f)
-                    lineTo(cx - triR * 0.9f, cy + triR * 0.62f)
-                    close()
-                }
-                drawPath(tri, Color.White)
-                drawPath(tri, p.primary, style = Stroke(3.dp.toPx()))
+    // Rocket fins
+    val leftFin = Path().apply {
+        moveTo(rx - s * 0.24f, ry + s * 0.12f)
+        lineTo(rx - s * 0.52f, ry + s * 0.60f)
+        lineTo(rx - s * 0.22f, ry + s * 0.48f)
+        close()
+    }
+    val rightFin = Path().apply {
+        moveTo(rx + s * 0.24f, ry + s * 0.12f)
+        lineTo(rx + s * 0.52f, ry + s * 0.60f)
+        lineTo(rx + s * 0.22f, ry + s * 0.48f)
+        close()
+    }
+    drawPath(leftFin, p.primary)
+    drawPath(rightFin, p.primary)
+
+    // Rocket fuselage & nosecone
+    val body = Path().apply {
+        moveTo(rx, ry - s * 0.85f)
+        quadraticBezierTo(rx + s * 0.30f, ry - s * 0.25f, rx + s * 0.24f, ry + s * 0.54f)
+        lineTo(rx - s * 0.24f, ry + s * 0.54f)
+        quadraticBezierTo(rx - s * 0.30f, ry - s * 0.25f, rx, ry - s * 0.85f)
+        close()
+    }
+    drawPath(
+        body,
+        brush = Brush.horizontalGradient(listOf(Color(0xFFCBD5E1), Color.White, Color(0xFF94A3B8)), startX = rx - s * 0.28f, endX = rx + s * 0.28f),
+    )
+    // Nosecone stripe
+    drawLine(p.primary, Offset(rx - s * 0.17f, ry - s * 0.34f), Offset(rx + s * 0.17f, ry - s * 0.34f), strokeWidth = (s * 0.08f).coerceAtLeast(3f))
+    // Glowing porthole
+    drawCircle(p.secondary, radius = s * 0.12f, center = Offset(rx, ry - s * 0.04f))
+    drawCircle(Color.White.copy(alpha = 0.85f), radius = s * 0.05f, center = Offset(rx - s * 0.04f, ry - s * 0.08f))
+    drawCircle(Color(0xFF0F172A), radius = s * 0.12f, center = Offset(rx, ry - s * 0.04f), style = Stroke(2.dp.toPx()))
+
+    // Nozzle base
+    drawRoundRect(
+        color = Color(0xFF334155),
+        topLeft = Offset(rx - s * 0.17f, ry + s * 0.50f),
+        size = Size(s * 0.34f, s * 0.12f),
+        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+    )
+}
+
+// =================================================================================================
+// 2. SPACE REFUEL: Bobbing zero-G astronaut, pulsing hose energy dots & sloshing 0-100% fuel tank
+// =================================================================================================
+private fun DrawScope.drawSpaceRefuelScene(
+    w: Float, h: Float, t: Float, fast: Float, sway: Float, progress: Float,
+    stars: List<Triple<Float, Float, Float>>, p: CinematicThemePalette, fullScreen: Boolean,
+) {
+    // Twinkling deep space stars
+    for ((sx, sy, sr) in stars) {
+        val a = 0.25f + 0.55f * abs(sin((fast * 1.5f + sx * 12f) * PI).toFloat())
+        drawCircle(Color.White.copy(alpha = a), radius = (sr * 0.6f).dp.toPx(), center = Offset(sx * w, sy * h))
+    }
+
+    // Ringed planet silhouette in upper-right corner
+    if (fullScreen) {
+        val pc = Offset(w * 0.80f, h * 0.22f)
+        val pr = minOf(w, h) * 0.11f
+        drawCircle(
+            brush = Brush.radialGradient(listOf(p.primary.copy(alpha = 0.45f), p.secondary.copy(alpha = 0.12f), Color.Transparent), pc, pr * 1.6f),
+            radius = pr * 1.6f,
+            center = pc,
+            blendMode = BlendMode.Screen,
+        )
+        drawCircle(color = Color(0xFF0F2942), radius = pr, center = pc)
+        rotate(degrees = -22f, pivot = pc) {
+            drawOval(
+                color = p.primary.copy(alpha = 0.55f),
+                topLeft = Offset(pc.x - pr * 1.75f, pc.y - pr * 0.34f),
+                size = Size(pr * 3.5f, pr * 0.68f),
+                style = Stroke(width = 3.dp.toPx()),
+            )
+        }
+    }
+
+    val cy = h * (if (fullScreen) 0.48f else 0.52f)
+    val unit = minOf(w, h) * (if (fullScreen) 0.22f else 0.36f)
+    val astroBobY = (sway - 0.5f) * unit * 0.28f
+    val ax = w * 0.27f
+    val ay = cy + astroBobY
+
+    // Curved fuel hose from astronaut nozzle to fuel tank
+    val tx = w * 0.72f
+    val tankW = unit * 0.92f
+    val tankH = unit * 1.38f
+    val tankTop = cy - tankH * 0.5f
+    val hoseStart = Offset(ax + unit * 0.34f, ay + unit * 0.12f)
+    val hoseEnd = Offset(tx - tankW * 0.5f, cy - tankH * 0.18f)
+    val ctrl1 = Offset(w * 0.42f, cy + unit * (0.65f - 0.25f * sway))
+    val ctrl2 = Offset(w * 0.56f, cy - unit * (0.45f + 0.22f * sway))
+
+    val hosePath = Path().apply {
+        moveTo(hoseStart.x, hoseStart.y)
+        cubicTo(ctrl1.x, ctrl1.y, ctrl2.x, ctrl2.y, hoseEnd.x, hoseEnd.y)
+    }
+    drawPath(hosePath, Color(0xFF1E293B), style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
+    drawPath(hosePath, p.primary.copy(alpha = 0.70f), style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round), blendMode = BlendMode.Screen)
+
+    // Moving glowing cyan energy droplets traveling along the cubic bezier hose
+    val dotCount = 7
+    for (i in 0 until dotCount) {
+        val u = (fast + i.toFloat() / dotCount) % 1f
+        val inv = 1f - u
+        val dx = inv * inv * inv * hoseStart.x + 3 * inv * inv * u * ctrl1.x + 3 * inv * u * u * ctrl2.x + u * u * u * hoseEnd.x
+        val dy = inv * inv * inv * hoseStart.y + 3 * inv * inv * u * ctrl1.y + 3 * inv * u * u * ctrl2.y + u * u * u * hoseEnd.y
+        drawCircle(
+            brush = Brush.radialGradient(listOf(Color.White, p.primary, Color.Transparent), Offset(dx, dy), 9.dp.toPx()),
+            radius = 9.dp.toPx(),
+            center = Offset(dx, dy),
+            blendMode = BlendMode.Screen,
+        )
+    }
+
+    // Transparent orbital fuel tank filling from 0% to 100% with sloshing liquid wave
+    val tankLeft = tx - tankW * 0.5f
+    val tankCorner = CornerRadius(unit * 0.22f, unit * 0.22f)
+    val tankClip = Path().apply {
+        addRoundRect(androidx.compose.ui.geometry.RoundRect(tankLeft, tankTop, tankLeft + tankW, tankTop + tankH, tankCorner))
+    }
+    drawRoundRect(
+        color = Color(0xFF0A1B2E).copy(alpha = 0.78f),
+        topLeft = Offset(tankLeft, tankTop),
+        size = Size(tankW, tankH),
+        cornerRadius = tankCorner,
+    )
+    clipPath(tankClip) {
+        val fillTopY = tankTop + tankH * (1f - progress)
+        val waveAmp = (5f + 5f * sin(t * 2f * PI).toFloat().let { abs(it) }).dp.toPx()
+        val liquid = Path().apply {
+            moveTo(tankLeft, tankTop + tankH + 10f)
+            lineTo(tankLeft, fillTopY)
+            val steps = 16
+            for (sIdx in 0..steps) {
+                val frac = sIdx.toFloat() / steps
+                val lx = tankLeft + tankW * frac
+                val ly = fillTopY + sin((frac * 2.5f + fast * 2f) * PI).toFloat() * waveAmp
+                lineTo(lx, ly)
+            }
+            lineTo(tankLeft + tankW, tankTop + tankH + 10f)
+            close()
+        }
+        drawPath(
+            liquid,
+            brush = Brush.verticalGradient(listOf(p.primary.copy(alpha = 0.95f), p.secondary.copy(alpha = 0.85f)), startY = fillTopY, endY = tankTop + tankH),
+        )
+        // Bright foam meniscus line
+        drawLine(
+            color = Color.White.copy(alpha = 0.78f),
+            start = Offset(tankLeft, fillTopY),
+            end = Offset(tankLeft + tankW, fillTopY + sin(fast * 2f * PI).toFloat() * waveAmp * 0.5f),
+            strokeWidth = 2.dp.toPx(),
+            blendMode = BlendMode.Screen,
+        )
+        // Rising bubbles inside tank
+        for (b in 0 until 6) {
+            val bFrac = (fast * (0.7f + b * 0.08f) + b * 0.19f) % 1f
+            val bx = tankLeft + tankW * (0.18f + (b * 0.14f) % 0.65f)
+            val by = tankTop + tankH - (tankH * progress * bFrac)
+            if (by > fillTopY + 4f) {
+                drawCircle(Color.White.copy(alpha = 0.55f), radius = (2.5f + (b % 3)).dp.toPx(), center = Offset(bx, by))
             }
         }
+    }
+    drawRoundRect(
+        color = p.primary.copy(alpha = 0.85f),
+        topLeft = Offset(tankLeft, tankTop),
+        size = Size(tankW, tankH),
+        cornerRadius = tankCorner,
+        style = Stroke(width = 2.5.dp.toPx()),
+    )
+
+    // Floating zero-G astronaut
+    rotate(degrees = (sway - 0.5f) * 14f, pivot = Offset(ax, ay)) {
+        // Backpack
+        drawRoundRect(Color(0xFF94A3B8), Offset(ax - unit * 0.42f, ay - unit * 0.20f), Size(unit * 0.22f, unit * 0.48f), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
+        // Torso
+        drawRoundRect(Color.White, Offset(ax - unit * 0.24f, ay - unit * 0.14f), Size(unit * 0.48f, unit * 0.52f), CornerRadius(12.dp.toPx(), 12.dp.toPx()))
+        // Chest cyan indicator
+        drawRoundRect(p.primary, Offset(ax - unit * 0.10f, ay), Size(unit * 0.20f, unit * 0.11f), CornerRadius(4.dp.toPx(), 4.dp.toPx()))
+        // Legs drifting in zero-G
+        drawLine(Color.White, Offset(ax - unit * 0.10f, ay + unit * 0.36f), Offset(ax - unit * 0.24f, ay + unit * 0.68f), strokeWidth = unit * 0.16f, cap = StrokeCap.Round)
+        drawLine(Color.White, Offset(ax + unit * 0.10f, ay + unit * 0.36f), Offset(ax + unit * 0.22f, ay + unit * 0.64f), strokeWidth = unit * 0.16f, cap = StrokeCap.Round)
+        // Arm holding fuel nozzle
+        drawLine(Color.White, Offset(ax + unit * 0.20f, ay - unit * 0.02f), Offset(ax + unit * 0.38f, ay + unit * 0.12f), strokeWidth = unit * 0.14f, cap = StrokeCap.Round)
+        // Helmet & visor
+        drawCircle(Color.White, radius = unit * 0.26f, center = Offset(ax, ay - unit * 0.32f))
+        drawOval(
+            brush = Brush.linearGradient(listOf(p.primary, Color(0xFF0C4A6E))),
+            topLeft = Offset(ax - unit * 0.16f, ay - unit * 0.44f),
+            size = Size(unit * 0.36f, unit * 0.24f),
+        )
+        drawCircle(Color.White.copy(alpha = 0.72f), radius = unit * 0.05f, center = Offset(ax + unit * 0.08f, ay - unit * 0.38f))
+    }
+}
+
+// =================================================================================================
+// 3. KIDS PLAYING KITE: Multiple diamond kites climbing with sinusoidal wind physics & ribbons
+// =================================================================================================
+private fun DrawScope.drawKiteFlyingScene(
+    w: Float, h: Float, t: Float, fast: Float, sway: Float, progress: Float,
+    p: CinematicThemePalette, fullScreen: Boolean,
+) {
+    // Glowing golden sun halo
+    val sunCenter = Offset(w * 0.78f, h * 0.20f)
+    drawCircle(
+        brush = Brush.radialGradient(listOf(Color(0xFFFFF7AE).copy(alpha = 0.85f), Color(0xFFFACC15).copy(alpha = 0.35f), Color.Transparent), sunCenter, minOf(w, h) * 0.36f),
+        radius = minOf(w, h) * 0.36f,
+        center = sunCenter,
+        blendMode = BlendMode.Screen,
+    )
+
+    // Sweeping horizontal wind ribbons edge-to-edge
+    val ribbonCount = if (fullScreen) 5 else 3
+    for (r in 0 until ribbonCount) {
+        val ry = h * (0.14f + r * 0.14f)
+        val driftX = ((t * w * (1.0f + r * 0.18f) + r * 140f) % (w + 260f)) - 130f
+        val ribbon = Path().apply {
+            moveTo(driftX - 120f, ry)
+            cubicTo(driftX - 40f, ry - 24.dp.toPx() * (sway - 0.5f), driftX + 40f, ry + 24.dp.toPx() * (sway - 0.5f), driftX + 120f, ry)
+        }
+        drawPath(ribbon, Color.White.copy(alpha = 0.38f), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round), blendMode = BlendMode.Screen)
+    }
+
+    // Rolling meadow hills at bottom
+    val hillY = h * 0.86f
+    val hill = Path().apply {
+        moveTo(0f, h)
+        lineTo(0f, hillY)
+        quadraticBezierTo(w * 0.32f, hillY - h * 0.08f, w * 0.64f, hillY)
+        quadraticBezierTo(w * 0.84f, hillY + h * 0.03f, w, hillY - h * 0.05f)
+        lineTo(w, h)
+        close()
+    }
+    drawPath(hill, Brush.verticalGradient(listOf(Color(0xFF22C55E), Color(0xFF15803D)), startY = hillY - 30f, endY = h))
+
+    // Anchor hands of two kids silhouettes
+    val anchor1 = Offset(w * 0.24f, hillY - 12.dp.toPx())
+    val anchor2 = Offset(w * 0.66f, hillY - 8.dp.toPx())
+    drawCircle(Color(0xFF1E293B), 7.dp.toPx(), Offset(anchor1.x, anchor1.y - 16.dp.toPx()))
+    drawLine(Color(0xFF1E293B), Offset(anchor1.x, anchor1.y - 8.dp.toPx()), Offset(anchor1.x, anchor1.y + 18.dp.toPx()), strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+    drawCircle(Color(0xFF1E293B), 7.dp.toPx(), Offset(anchor2.x, anchor2.y - 16.dp.toPx()))
+    drawLine(Color(0xFF1E293B), Offset(anchor2.x, anchor2.y - 8.dp.toPx()), Offset(anchor2.x, anchor2.y + 18.dp.toPx()), strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+
+    // Multiple climbing colorful diamond kites with fluttering sinusoidal tails
+    val kites = listOf(
+        Triple(0.30f, 0.56f - progress * 0.32f, p.primary),
+        Triple(0.60f, 0.48f - progress * 0.28f, p.secondary),
+        Triple(0.76f, 0.62f - progress * 0.30f, Color(0xFF38BDF8)),
+    )
+    kites.forEachIndexed { idx, (fx, fy, col) ->
+        val kSize = minOf(w, h) * (if (idx == 0) 0.11f else 0.085f) * (if (fullScreen) 1f else 1.35f)
+        val kx = w * fx + sin((t * 2f + idx * 1.1f) * PI).toFloat() * 18.dp.toPx()
+        val ky = h * fy + cos((fast + idx * 0.7f) * PI).toFloat() * 10.dp.toPx()
+        val tilt = sin((t * 2f + idx * 1.3f) * PI).toFloat() * 16f
+        val anchor = if (idx == 0) anchor1 else anchor2
+
+        // Curved kite string
+        val stringPath = Path().apply {
+            moveTo(anchor.x, anchor.y)
+            quadraticBezierTo((anchor.x + kx) * 0.5f + 18f * (sway - 0.5f), (anchor.y + ky) * 0.55f, kx, ky + kSize * 0.6f)
+        }
+        drawPath(stringPath, Color.White.copy(alpha = 0.65f), style = Stroke(1.3.dp.toPx()))
+
+        // Fluttering tail wave
+        val tail = Path().apply {
+            moveTo(kx, ky + kSize * 0.9f)
+            for (sIdx in 1..6) {
+                val ty = ky + kSize * 0.9f + sIdx * 10.dp.toPx()
+                val tx = kx + sin((fast * 3f + sIdx * 0.9f + idx) * PI).toFloat() * 12.dp.toPx()
+                lineTo(tx, ty)
+            }
+        }
+        drawPath(tail, Color.White.copy(alpha = 0.90f), style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        rotate(degrees = tilt, pivot = Offset(kx, ky)) {
+            val diamond = Path().apply {
+                moveTo(kx, ky - kSize)
+                lineTo(kx + kSize * 0.76f, ky)
+                lineTo(kx, ky + kSize)
+                lineTo(kx - kSize * 0.76f, ky)
+                close()
+            }
+            drawPath(diamond, col)
+            val half = Path().apply {
+                moveTo(kx, ky - kSize)
+                lineTo(kx + kSize * 0.76f, ky)
+                lineTo(kx, ky)
+                close()
+            }
+            drawPath(half, Color.White.copy(alpha = 0.30f))
+            drawLine(Color.White.copy(alpha = 0.85f), Offset(kx, ky - kSize), Offset(kx, ky + kSize), 1.5.dp.toPx())
+            drawLine(Color.White.copy(alpha = 0.85f), Offset(kx - kSize * 0.76f, ky), Offset(kx + kSize * 0.76f, ky), 1.5.dp.toPx())
+        }
+    }
+}
+
+// =================================================================================================
+// 4. MOTO RACING: Leaning superbike, spinning wheels, backward neon speed lines & asphalt sparks
+// =================================================================================================
+private fun DrawScope.drawMotoRacingScene(
+    w: Float, h: Float, t: Float, fast: Float, sway: Float, progress: Float,
+    p: CinematicThemePalette, fullScreen: Boolean,
+) {
+    val roadY = h * (if (fullScreen) 0.66f else 0.72f)
+
+    // Synthwave horizon dome
+    val sunC = Offset(w * 0.5f, roadY - h * 0.14f)
+    val sunR = minOf(w, h) * 0.22f
+    drawCircle(
+        brush = Brush.verticalGradient(listOf(p.tertiary, p.primary, Color.Transparent), sunC.y - sunR, sunC.y + sunR),
+        radius = sunR,
+        center = sunC,
+        blendMode = BlendMode.Screen,
+    )
+
+    // Glowing neon road surface
+    drawRect(
+        brush = Brush.verticalGradient(listOf(Color(0xFF1A092B), Color(0xFF0A0414)), roadY, h),
+        topLeft = Offset(0f, roadY),
+        size = Size(w, h - roadY),
+    )
+    drawLine(p.secondary, Offset(0f, roadY), Offset(w, roadY), strokeWidth = 2.5.dp.toPx(), blendMode = BlendMode.Screen)
+
+    // Backward scrolling dashed lane markers
+    val dashCount = 7
+    val spacing = w / dashCount
+    for (i in 0..dashCount) {
+        val dx = w - (((fast * 3f * spacing) + i * spacing) % (w + spacing))
+        drawLine(
+            color = p.tertiary.copy(alpha = 0.75f),
+            start = Offset(dx, roadY + (h - roadY) * 0.42f),
+            end = Offset(dx + spacing * 0.42f, roadY + (h - roadY) * 0.42f),
+            strokeWidth = 3.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+    }
+
+    // Horizontal neon speed streaks shooting backward toward left edge
+    val streakCount = if (fullScreen) 18 else 10
+    for (i in 0 until streakCount) {
+        val sy = h * (0.28f + ((i * 0.041f) % 0.62f))
+        val sx = w - (((fast * (1.8f + (i % 3) * 0.5f) + i * 0.17f) % 1f) * (w + 180f)) + 90f
+        val len = (36f + (i % 4) * 26f).dp.toPx()
+        drawLine(
+            color = (if (i % 2 == 0) p.secondary else p.primary).copy(alpha = 0.52f),
+            start = Offset(sx, sy),
+            end = Offset(sx + len, sy),
+            strokeWidth = (1.5f + (i % 2)).dp.toPx(),
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Screen,
+        )
+    }
+
+    // Superbike position advances along track with progress + subtle engine vibration
+    val unit = minOf(w, h) * (if (fullScreen) 0.18f else 0.30f)
+    val bikeX = w * (0.20f + 0.56f * progress)
+    val bikeY = roadY - unit * 0.12f + sin(fast * 18f * PI).toFloat() * 1.8.dp.toPx()
+    val rearWheel = Offset(bikeX - unit * 0.62f, bikeY)
+    val frontWheel = Offset(bikeX + unit * 0.66f, bikeY)
+    val wheelR = unit * 0.34f
+
+    // Orange asphalt sparks shooting backward from rear wheel
+    for (sp in 0 until 10) {
+        val spPhase = (fast * 2.4f + sp * 0.14f) % 1f
+        val spX = rearWheel.x - spPhase * unit * 1.9f
+        val spY = rearWheel.y + wheelR * 0.6f - sin(spPhase * PI).toFloat() * unit * 0.32f + (sp % 3) * 3.dp.toPx()
+        drawLine(
+            color = Color(0xFFFB923C).copy(alpha = (1f - spPhase) * 0.9f),
+            start = Offset(spX, spY),
+            end = Offset(spX + 12.dp.toPx(), spY + 2.dp.toPx()),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Screen,
+        )
+    }
+
+    // Headlight beam cone ahead
+    val beam = Path().apply {
+        moveTo(bikeX + unit * 0.68f, bikeY - unit * 0.48f)
+        lineTo(bikeX + unit * 2.5f, bikeY - unit * 0.95f)
+        lineTo(bikeX + unit * 2.5f, bikeY + unit * 0.35f)
+        close()
+    }
+    drawPath(beam, Brush.horizontalGradient(listOf(p.secondary.copy(alpha = 0.45f), Color.Transparent), bikeX + unit * 0.68f, bikeX + unit * 2.5f), blendMode = BlendMode.Screen)
+
+    // Leaning motorcycle body & spinning wheels
+    val wheelSpin = fast * 720f
+    for (wc in listOf(rearWheel, frontWheel)) {
+        drawCircle(Color(0xFF0F172A), wheelR, wc)
+        drawCircle(p.secondary, wheelR * 0.86f, wc, style = Stroke(3.dp.toPx()))
+        rotate(degrees = wheelSpin, pivot = wc) {
+            for (k in 0 until 4) {
+                val ang = k * 45f * (PI / 180.0)
+                drawLine(
+                    p.primary.copy(alpha = 0.8f),
+                    Offset(wc.x + (wheelR * 0.72f * cos(ang)).toFloat(), wc.y + (wheelR * 0.72f * sin(ang)).toFloat()),
+                    Offset(wc.x - (wheelR * 0.72f * cos(ang)).toFloat(), wc.y - (wheelR * 0.72f * sin(ang)).toFloat()),
+                    strokeWidth = 2.dp.toPx(),
+                )
+            }
+        }
+    }
+    rotate(degrees = -7f + (sway - 0.5f) * 3f, pivot = Offset(bikeX, bikeY)) {
+        val chassis = Path().apply {
+            moveTo(rearWheel.x, rearWheel.y - wheelR * 0.35f)
+            lineTo(bikeX - unit * 0.25f, bikeY - unit * 0.68f)
+            lineTo(bikeX + unit * 0.48f, bikeY - unit * 0.62f)
+            lineTo(frontWheel.x + unit * 0.14f, frontWheel.y - wheelR * 0.42f)
+            lineTo(bikeX + unit * 0.22f, bikeY - unit * 0.12f)
+            lineTo(rearWheel.x + unit * 0.15f, rearWheel.y - unit * 0.10f)
+            close()
+        }
+        drawPath(chassis, Brush.linearGradient(listOf(p.primary, Color(0xFF3B0764)), Offset(rearWheel.x, bikeY - unit), Offset(frontWheel.x, bikeY)))
+        // Rider silhouette leaning forward
+        drawLine(Color.White, Offset(bikeX - unit * 0.16f, bikeY - unit * 0.66f), Offset(bikeX + unit * 0.18f, bikeY - unit * 0.96f), strokeWidth = unit * 0.20f, cap = StrokeCap.Round)
+        drawCircle(p.tertiary, unit * 0.17f, Offset(bikeX + unit * 0.28f, bikeY - unit * 1.02f))
+    }
+}
+
+// =================================================================================================
+// 5. CAR MANUFACTURING: Rolling chassis on conveyor, pivoting welding arm, arc flashes & sparks
+// =================================================================================================
+private fun DrawScope.drawCarManufacturingScene(
+    w: Float, h: Float, t: Float, fast: Float, sway: Float, progress: Float,
+    p: CinematicThemePalette, fullScreen: Boolean,
+) {
+    val beltY = h * (if (fullScreen) 0.72f else 0.78f)
+    val unit = minOf(w, h) * (if (fullScreen) 0.20f else 0.32f)
+
+    // Industrial overhead truss gantry
+    drawLine(Color(0xFF334155), Offset(0f, h * 0.22f), Offset(w, h * 0.22f), strokeWidth = 6.dp.toPx())
+    drawLine(Color(0xFF475569), Offset(0f, h * 0.26f), Offset(w, h * 0.26f), strokeWidth = 3.dp.toPx())
+
+    // Moving caution-stripe conveyor belt
+    drawRect(Color(0xFF1E293B), Offset(0f, beltY), Size(w, 18.dp.toPx()))
+    val stripeSpacing = 36.dp.toPx()
+    val shift = (fast * stripeSpacing * 2f) % stripeSpacing
+    var sx = -stripeSpacing + shift
+    while (sx < w + stripeSpacing) {
+        drawLine(
+            color = p.primary.copy(alpha = 0.75f),
+            start = Offset(sx, beltY + 16.dp.toPx()),
+            end = Offset(sx + 14.dp.toPx(), beltY + 2.dp.toPx()),
+            strokeWidth = 6.dp.toPx(),
+        )
+        sx += stripeSpacing
+    }
+
+    // Car chassis rolling station-to-station driven by live progress
+    val carX = w * (0.20f + 0.54f * progress)
+    val carY = beltY - 6.dp.toPx()
+    val carPath = Path().apply {
+        moveTo(carX - unit * 0.96f, carY - unit * 0.16f)
+        lineTo(carX - unit * 0.72f, carY - unit * 0.52f)
+        lineTo(carX - unit * 0.22f, carY - unit * 0.84f)
+        lineTo(carX + unit * 0.32f, carY - unit * 0.82f)
+        lineTo(carX + unit * 0.64f, carY - unit * 0.46f)
+        lineTo(carX + unit * 0.98f, carY - unit * 0.32f)
+        lineTo(carX + unit * 0.98f, carY - unit * 0.14f)
+        close()
+    }
+    drawPath(carPath, Brush.verticalGradient(listOf(p.secondary, Color(0xFF1E3A5F)), carY - unit * 0.85f, carY))
+    drawPath(carPath, Color.White.copy(alpha = 0.55f), style = Stroke(2.dp.toPx()))
+    // Wheels
+    drawCircle(Color(0xFF0F172A), unit * 0.20f, Offset(carX - unit * 0.54f, carY - unit * 0.08f))
+    drawCircle(p.primary, unit * 0.11f, Offset(carX - unit * 0.54f, carY - unit * 0.08f))
+    drawCircle(Color(0xFF0F172A), unit * 0.20f, Offset(carX + unit * 0.56f, carY - unit * 0.08f))
+    drawCircle(p.primary, unit * 0.11f, Offset(carX + unit * 0.56f, carY - unit * 0.08f))
+
+    // Articulated robotic welding arm pivoting down to weld the car roof
+    val armBase = Offset(carX + unit * 0.18f, h * 0.26f)
+    val weldTarget = Offset(carX + unit * 0.04f, carY - unit * 0.82f)
+    val weldCycle = sin(fast * 4f * PI).toFloat()
+    val elbow = Offset(armBase.x + unit * 0.52f + weldCycle * 10.dp.toPx(), (armBase.y + weldTarget.y) * 0.48f)
+    val nozzle = Offset(weldTarget.x + (1f - sway) * 8.dp.toPx(), weldTarget.y - abs(weldCycle) * 14.dp.toPx())
+
+    drawLine(p.primary, armBase, elbow, strokeWidth = 10.dp.toPx(), cap = StrokeCap.Round)
+    drawLine(Color(0xFFE2E8F0), elbow, nozzle, strokeWidth = 7.dp.toPx(), cap = StrokeCap.Round)
+    drawCircle(Color(0xFF0F172A), 7.dp.toPx(), armBase)
+    drawCircle(p.tertiary, 6.dp.toPx(), elbow)
+
+    // Bright pulsing arc-flash burst + bouncing gravity sparks
+    val arcActive = abs(weldCycle) < 0.45f
+    val flashAlpha = if (arcActive) 0.92f else 0.18f
+    val flashR = (if (arcActive) 44f else 18f).dp.toPx()
+    drawCircle(
+        brush = Brush.radialGradient(listOf(Color.White.copy(alpha = flashAlpha), p.tertiary.copy(alpha = flashAlpha * 0.7f), Color.Transparent), weldTarget, flashR),
+        radius = flashR,
+        center = weldTarget,
+        blendMode = BlendMode.Screen,
+    )
+    for (sp in 0 until 14) {
+        val u = (fast * 2.1f + sp * 0.13f) % 1f
+        val vx = ((sp - 6.5f) * 14f).dp.toPx()
+        val vy = (-65f + (sp % 4) * 14f).dp.toPx()
+        val px = weldTarget.x + vx * u
+        val py = weldTarget.y + vy * u + 185.dp.toPx() * u * u
+        drawCircle(
+            color = (if (sp % 2 == 0) Color.White else p.tertiary).copy(alpha = (1f - u) * if (arcActive) 0.95f else 0.4f),
+            radius = (2f + (sp % 2)).dp.toPx(),
+            center = Offset(px, py),
+            blendMode = BlendMode.Screen,
+        )
+    }
+}
+
+// =================================================================================================
+// 6. BATTLEFIELD SUPPLY DROP: Pendulum crate under descending parachute + full-screen 360° radar
+// =================================================================================================
+private fun DrawScope.drawBattlefieldDropScene(
+    w: Float, h: Float, t: Float, fast: Float, sway: Float, progress: Float,
+    stars: List<Triple<Float, Float, Float>>, p: CinematicThemePalette, fullScreen: Boolean,
+) {
+    val radarCenter = Offset(w * 0.5f, h * (if (fullScreen) 0.52f else 0.54f))
+    val maxR = maxOf(w, h) * 0.58f
+
+    // Full-screen 360° rotating green radar rings & sweep beam
+    for (ring in 1..4) {
+        drawCircle(
+            color = p.primary.copy(alpha = 0.16f),
+            radius = maxR * (ring / 4f),
+            center = radarCenter,
+            style = Stroke(1.2.dp.toPx()),
+        )
+    }
+    rotate(degrees = t * 360f, pivot = radarCenter) {
+        drawArc(
+            brush = Brush.sweepGradient(listOf(Color.Transparent, p.primary.copy(alpha = 0.34f), Color.Transparent), radarCenter),
+            startAngle = 0f,
+            sweepAngle = 62f,
+            useCenter = true,
+            topLeft = Offset(radarCenter.x - maxR, radarCenter.y - maxR),
+            size = Size(maxR * 2f, maxR * 2f),
+            blendMode = BlendMode.Screen,
+        )
+        drawLine(p.primary.copy(alpha = 0.72f), radarCenter, Offset(radarCenter.x + maxR, radarCenter.y), 2.dp.toPx(), blendMode = BlendMode.Screen)
+    }
+
+    // Glowing drop zone reticle at bottom
+    val groundY = h * (if (fullScreen) 0.80f else 0.84f)
+    val pulseR = (28f + 16f * sway).dp.toPx()
+    drawOval(
+        color = p.primary.copy(alpha = 0.55f),
+        topLeft = Offset(w * 0.5f - pulseR * 1.4f, groundY - pulseR * 0.32f),
+        size = Size(pulseR * 2.8f, pulseR * 0.64f),
+        style = Stroke(2.2.dp.toPx()),
+        blendMode = BlendMode.Screen,
+    )
+    drawOval(
+        brush = Brush.radialGradient(listOf(p.primary.copy(alpha = 0.38f), Color.Transparent), Offset(w * 0.5f, groundY), pulseR * 1.5f),
+        topLeft = Offset(w * 0.5f - pulseR * 1.4f, groundY - pulseR * 0.32f),
+        size = Size(pulseR * 2.8f, pulseR * 0.64f),
+        blendMode = BlendMode.Screen,
+    )
+
+    // Descending cargo crate swinging like a pendulum under billowing parachute
+    val unit = minOf(w, h) * (if (fullScreen) 0.17f else 0.28f)
+    val startY = h * 0.16f
+    val targetY = groundY - unit * 0.85f
+    val dropY = startY + (targetY - startY) * progress
+    val swingAngle = sin(fast * 2f * PI).toFloat() * 16f * (1f - progress * 0.35f)
+    val pivot = Offset(w * 0.5f, dropY - unit * 1.1f)
+
+    rotate(degrees = swingAngle, pivot = pivot) {
+        val canopyY = pivot.y + unit * 0.2f
+        val canopyW = unit * 1.45f
+        val canopy = Path().apply {
+            moveTo(pivot.x - canopyW * 0.5f, canopyY)
+            quadraticBezierTo(pivot.x, canopyY - unit * 0.88f, pivot.x + canopyW * 0.5f, canopyY)
+            close()
+        }
+        drawPath(canopy, Brush.verticalGradient(listOf(p.secondary, p.primary.copy(alpha = 0.85f)), canopyY - unit, canopyY))
+        // Suspension lines
+        val crateTop = Offset(pivot.x, pivot.y + unit * 1.12f)
+        for (l in listOf(-0.48f, -0.18f, 0.18f, 0.48f)) {
+            drawLine(Color.White.copy(alpha = 0.72f), Offset(pivot.x + canopyW * l, canopyY), crateTop, 1.3.dp.toPx())
+        }
+        // Supply crate
+        val crateS = unit * 0.66f
+        drawRoundRect(
+            color = Color(0xFF365314),
+            topLeft = Offset(crateTop.x - crateS * 0.5f, crateTop.y),
+            size = Size(crateS, crateS * 0.78f),
+            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+        )
+        drawRoundRect(
+            color = p.secondary,
+            topLeft = Offset(crateTop.x - crateS * 0.5f, crateTop.y),
+            size = Size(crateS, crateS * 0.78f),
+            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+            style = Stroke(2.dp.toPx()),
+        )
+        drawLine(p.primary, Offset(crateTop.x - crateS * 0.28f, crateTop.y + crateS * 0.39f), Offset(crateTop.x + crateS * 0.28f, crateTop.y + crateS * 0.39f), 2.5.dp.toPx())
+    }
+
+    // Subtle rising tactical embers
+    for ((sx, sy, sr) in stars.take(18)) {
+        val ey = ((sy - fast * 0.45f) % 1f + 1f) % 1f
+        drawCircle(p.secondary.copy(alpha = 0.45f), radius = (sr * 0.65f).dp.toPx(), center = Offset(sx * w, ey * h), blendMode = BlendMode.Screen)
+    }
+}
+
+// =================================================================================================
+// 7. J.A.R.V.I.S. CORE: Counter-rotating arc reactor rings, radial light waves & orbiting telemetry
+// =================================================================================================
+private fun DrawScope.drawJarvisCoreScene(
+    w: Float, h: Float, t: Float, fast: Float, sway: Float, progress: Float,
+    stars: List<Triple<Float, Float, Float>>, p: CinematicThemePalette, fullScreen: Boolean,
+) {
+    val c = Offset(w * 0.5f, h * (if (fullScreen) 0.48f else 0.50f))
+    val baseR = minOf(w, h) * (if (fullScreen) 0.30f else 0.44f)
+
+    // Expanding radial light wave pulse
+    val waveR = baseR * (0.4f + fast * 1.45f)
+    drawCircle(
+        color = p.primary.copy(alpha = (1f - fast) * 0.38f),
+        radius = waveR,
+        center = c,
+        style = Stroke(2.5.dp.toPx()),
+        blendMode = BlendMode.Screen,
+    )
+
+    // Subtle background HUD scanline
+    val scanY = t * h
+    drawLine(
+        brush = Brush.horizontalGradient(listOf(Color.Transparent, p.primary.copy(alpha = 0.38f), Color.Transparent)),
+        start = Offset(0f, scanY),
+        end = Offset(w, scanY),
+        strokeWidth = 2.dp.toPx(),
+        blendMode = BlendMode.Screen,
+    )
+
+    // Outer clockwise segmented ring
+    rotate(degrees = t * 360f, pivot = c) {
+        for (i in 0 until 12) {
+            drawArc(
+                color = (if (i % 3 == 0) p.tertiary else p.primary).copy(alpha = 0.72f),
+                startAngle = i * 30f + 4f,
+                sweepAngle = 18f,
+                useCenter = false,
+                topLeft = Offset(c.x - baseR, c.y - baseR),
+                size = Size(baseR * 2f, baseR * 2f),
+                style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round),
+                blendMode = BlendMode.Screen,
+            )
+        }
+    }
+
+    // Middle counter-clockwise precision dashed ring
+    val midR = baseR * 0.74f
+    rotate(degrees = -t * 540f, pivot = c) {
+        drawCircle(
+            color = p.secondary.copy(alpha = 0.65f),
+            radius = midR,
+            center = c,
+            style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
+            blendMode = BlendMode.Screen,
+        )
+    }
+
+    // Progress-reactive inner luminous energy ring
+    val innerR = baseR * 0.50f
+    drawArc(
+        color = p.primary,
+        startAngle = -90f,
+        sweepAngle = 360f * progress,
+        useCenter = false,
+        topLeft = Offset(c.x - innerR, c.y - innerR),
+        size = Size(innerR * 2f, innerR * 2f),
+        style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
+        blendMode = BlendMode.Screen,
+    )
+
+    // Glowing triangular arc core pulsing softly
+    val coreScale = 0.90f + 0.16f * sway
+    val coreR = baseR * 0.28f * coreScale
+    drawCircle(
+        brush = Brush.radialGradient(listOf(Color.White.copy(alpha = 0.95f), p.primary.copy(alpha = 0.65f), Color.Transparent), c, coreR * 2.1f),
+        radius = coreR * 2.1f,
+        center = c,
+        blendMode = BlendMode.Screen,
+    )
+    val tri = Path().apply {
+        moveTo(c.x, c.y + coreR * 0.92f)
+        lineTo(c.x - coreR * 0.88f, c.y - coreR * 0.58f)
+        lineTo(c.x + coreR * 0.88f, c.y - coreR * 0.58f)
+        close()
+    }
+    drawPath(tri, Color.White, style = Stroke(3.dp.toPx(), join = StrokeJoin.Round), blendMode = BlendMode.Screen)
+
+    // Orbiting telemetry nodes
+    for (i in 0 until 6) {
+        val ang = ((t * 360f * if (i % 2 == 0) 1f else -1f) + i * 60f) * (PI / 180.0)
+        val orbR = if (i % 2 == 0) baseR * 1.12f else midR * 0.88f
+        val ox = c.x + (orbR * cos(ang)).toFloat()
+        val oy = c.y + (orbR * sin(ang)).toFloat()
+        drawCircle(
+            color = if (i % 3 == 0) p.tertiary else p.primary,
+            radius = (3.5f + (i % 2) * 1.5f).dp.toPx(),
+            center = Offset(ox, oy),
+            blendMode = BlendMode.Screen,
+        )
+    }
+
+    // Distant neural particle specks
+    for ((sx, sy, sr) in stars.take(20)) {
+        val a = 0.20f + 0.40f * abs(sin((fast * 2f + sx * 8f) * PI).toFloat())
+        drawCircle(p.secondary.copy(alpha = a), radius = (sr * 0.55f).dp.toPx(), center = Offset(sx * w, sy * h), blendMode = BlendMode.Screen)
     }
 }
