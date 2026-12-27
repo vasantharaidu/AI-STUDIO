@@ -784,6 +784,8 @@ private fun StudioShell(
                                 gitHubInitialSubTab = 0
                                 activeTab = StudioTab.GITHUB
                             },
+                            connectedRepos = gitHubState.repos,
+                            onUpdateProjectRepo = studioViewModel::updateProjectGitHubRepo,
                             onOpenSettings = { showSettings = true },
                             onOpenDrawer = openDrawer,
                             onOpenGallery = {
@@ -862,6 +864,7 @@ private fun StudioShell(
                                 updatesInitialSubTab = 1
                                 activeTab = StudioTab.UPDATES
                             },
+                            onLinkRepoToProject = studioViewModel::updateProjectGitHubRepo,
                             onOpenDrawer = openDrawer,
                         )
                         StudioTab.UPDATES -> UpdaterScreen(

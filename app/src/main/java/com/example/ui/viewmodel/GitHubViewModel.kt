@@ -118,6 +118,9 @@ class GitHubViewModel(
             _uiState.update { it.copy(isCheckingConnection = true, errorMessage = null, infoMessage = null) }
             gitHubRepository.verifyAndFetchAccount(token)
                 .onSuccess { verified ->
+                    val previousLogin = _uiState.value.user?.login
+                    val accountChanged = !previousLogin.isNullOrBlank() &&
+                        !previousLogin.equals(verified.user.login, ignoreCase = true)
                     activeToken = token
                     tokenStore.saveGitHubToken(userId, token)
                     _uiState.update {
@@ -126,13 +129,26 @@ class GitHubViewModel(
                             isConnected = true,
                             user = verified.user,
                             tokenDiagnostic = verified.diagnostic,
+                            repos = if (accountChanged) emptyList() else it.repos,
+                            selectedRepo = if (accountChanged) null else it.selectedRepo,
+                            branches = if (accountChanged) emptyList() else it.branches,
+                            selectedBranch = if (accountChanged) "" else it.selectedBranch,
+                            contents = if (accountChanged) emptyList() else it.contents,
+                            currentPath = if (accountChanged) "" else it.currentPath,
+                            previewFilePath = if (accountChanged) null else it.previewFilePath,
+                            previewFileContent = if (accountChanged) null else it.previewFileContent,
+                            repoSecrets = if (accountChanged) emptyList() else it.repoSecrets,
                             secretsAccessDenied = false,
                             secretsNotice = null,
-                            infoMessage = "Token updated (${verified.diagnostic.tokenTypeLabel}) for @${verified.user.login}.",
+                            infoMessage = if (accountChanged) {
+                                "Switched GitHub account to @${verified.user.login}."
+                            } else {
+                                "Token updated (${verified.diagnostic.tokenTypeLabel}) for @${verified.user.login}."
+                            },
                         )
                     }
                     refreshRepositories()
-                    if (_uiState.value.selectedRepo != null) {
+                    if (!accountChanged && _uiState.value.selectedRepo != null) {
                         loadRepoSecrets()
                     }
                     onSuccess()

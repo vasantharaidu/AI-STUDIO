@@ -108,6 +108,7 @@ fun GitHubScreen(
     isWorkflowPushing: Boolean = false,
     onPushWorkflow: (repo: GitHubRepo, branch: String) -> Unit = { _, _ -> },
     onOpenGitHubUpdates: () -> Unit = {},
+    onLinkRepoToProject: (projectId: String, repoFullName: String, branch: String) -> Unit = { _, _, _ -> },
     onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -280,6 +281,7 @@ fun GitHubScreen(
                         gitHubViewModel.pushProjectFiles(projId, files, msg)
                     },
                     onCommitLargeFile = gitHubViewModel::pushBinaryFile,
+                    onLinkRepoToProject = onLinkRepoToProject,
                     onOpenGitHubUpdates = onOpenGitHubUpdates,
                     modifier = Modifier.weight(1f),
                 )

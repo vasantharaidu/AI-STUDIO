@@ -277,7 +277,13 @@ fun UpdaterScreen(
         scifiBlueprint = SciFiVisualGenerator.blueprintForTheme(activeTheme, updateKey, creatorCredit)
     }
 
-    var repoDraft by remember(state.repoFullName) { mutableStateOf(state.repoFullName) }
+    var repoDraft by remember { mutableStateOf(state.repoFullName) }
+    var repoSearchQuery by remember { mutableStateOf("") }
+    LaunchedEffect(state.repoFullName) {
+        if (repoDraft.isBlank() && state.repoFullName.isNotBlank()) {
+            repoDraft = state.repoFullName
+        }
+    }
     val matchingRepo = remember(connectedRepos, repoDraft) {
         connectedRepos.firstOrNull { it.fullName.equals(repoDraft.trim(), ignoreCase = true) }
     }
@@ -842,12 +848,9 @@ fun UpdaterScreen(
                         )
                         OutlinedTextField(
                             value = repoDraft,
-                            onValueChange = {
-                                repoDraft = it
-                                viewModel.updateRepoInput(it)
-                            },
+                            onValueChange = { repoDraft = it },
                             label = { Text("Repository (owner/repo)") },
-                            placeholder = { Text("username/studio-mobile") },
+                            placeholder = { Text("username/other-app-repo") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -855,20 +858,66 @@ fun UpdaterScreen(
                                 .testTag("updater_repo_input"),
                         )
 
+                        Button(
+                            onClick = { viewModel.saveAndCheckRepo(repoDraft) },
+                            enabled = repoDraft.trim().contains("/") && state.status !is UpdaterStatus.Checking,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("updater_switch_repo_button"),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (repoDraft.trim().equals(state.repoFullName.trim(), ignoreCase = true) && state.repoFullName.isNotBlank()) {
+                                    "Check Current Repo"
+                                } else {
+                                    "Switch to This Repo"
+                                }
+                            )
+                        }
+
                         if (connectedRepos.isNotEmpty()) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            ) {
-                                connectedRepos.take(12).forEach { repo ->
-                                    FilterChip(
-                                        selected = repoDraft.equals(repo.fullName, ignoreCase = true),
-                                        onClick = {
-                                            repoDraft = repo.fullName
-                                            viewModel.saveAndCheckRepo(repo.fullName)
-                                        },
-                                        label = { Text(repo.name, maxLines = 1) },
-                                    )
+                            OutlinedTextField(
+                                value = repoSearchQuery,
+                                onValueChange = { repoSearchQuery = it },
+                                placeholder = { Text("Filter all ${connectedRepos.size} connected repos…") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("updater_repo_search_input"),
+                            )
+                            val filteredRepos = remember(connectedRepos, repoSearchQuery) {
+                                val q = repoSearchQuery.trim()
+                                if (q.isEmpty()) connectedRepos
+                                else connectedRepos.filter {
+                                    it.fullName.contains(q, ignoreCase = true) ||
+                                        it.name.contains(q, ignoreCase = true)
+                                }
+                            }
+                            if (filteredRepos.isEmpty()) {
+                                Text(
+                                    text = "No repos match \"$repoSearchQuery\". Type owner/repo above to switch manually.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                ) {
+                                    filteredRepos.forEach { repo ->
+                                        FilterChip(
+                                            selected = repoDraft.equals(repo.fullName, ignoreCase = true),
+                                            onClick = {
+                                                repoDraft = repo.fullName
+                                                viewModel.saveAndCheckRepo(repo.fullName)
+                                            },
+                                            label = { Text(repo.name, maxLines = 1) },
+                                        )
+                                    }
                                 }
                             }
                         }

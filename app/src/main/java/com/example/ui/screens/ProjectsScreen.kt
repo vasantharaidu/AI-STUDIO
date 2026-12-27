@@ -76,6 +76,7 @@ import com.example.R
 import com.example.core.AppDatabaseMode
 import com.example.core.ProjectIsolationConfig
 import com.example.core.ProjectIsolationStore
+import com.example.data.model.GitHubRepo
 import com.example.data.model.ProjectFile
 import com.example.data.model.ProjectStack
 import com.example.data.model.StudioProject
@@ -102,6 +103,8 @@ fun ProjectsScreen(
     onOpenInBuildCoach: (projectId: String) -> Unit = {},
     onOpenGitHubPush: (projectId: String) -> Unit,
     onOpenGitHubRepos: () -> Unit = {},
+    connectedRepos: List<GitHubRepo> = emptyList(),
+    onUpdateProjectRepo: (projectId: String, repoFullName: String, branch: String) -> Unit = { _, _, _ -> },
     onOpenSettings: () -> Unit,
     onOpenDrawer: () -> Unit = {},
     onOpenGallery: () -> Unit = {},
@@ -110,6 +113,7 @@ fun ProjectsScreen(
 ) {
     val projects = (projectsState as? UiDataState.Success)?.data.orEmpty()
     val activeProject = projects.firstOrNull { it.id == selectedProjectId }
+    var repoPickerProject by remember { mutableStateOf<StudioProject?>(null) }
 
     if (activeProject != null) {
         BackHandler { onSelectProject(null) }
@@ -125,9 +129,21 @@ fun ProjectsScreen(
             onSendFileToBuild = onSendFileToBuild,
             onOpenInBuildCoach = { onOpenInBuildCoach(activeProject.id) },
             onPushToGitHub = { onOpenGitHubPush(activeProject.id) },
+            onChangeGitHubRepo = { repoPickerProject = activeProject },
             onCopyFeedback = onCopyFeedback,
             modifier = modifier,
         )
+        repoPickerProject?.let { target ->
+            SelectProjectGitHubRepoDialog(
+                project = target,
+                connectedRepos = connectedRepos,
+                onSave = { repoFullName, branch ->
+                    onUpdateProjectRepo(target.id, repoFullName, branch)
+                    repoPickerProject = null
+                },
+                onDismiss = { repoPickerProject = null },
+            )
+        }
         return
     }
 
@@ -284,6 +300,7 @@ fun ProjectsScreen(
                                     onOpen = { onSelectProject(project.id) },
                                     onCoach = { onOpenInBuildCoach(project.id) },
                                     onPush = { onOpenGitHubPush(project.id) },
+                                    onChangeRepo = { repoPickerProject = project },
                                     onDelete = { onDeleteProject(project.id) },
                                 )
                             }
@@ -315,6 +332,18 @@ fun ProjectsScreen(
             onDismiss = { showCreateDialog = false },
         )
     }
+
+    repoPickerProject?.let { target ->
+        SelectProjectGitHubRepoDialog(
+            project = target,
+            connectedRepos = connectedRepos,
+            onSave = { repoFullName, branch ->
+                onUpdateProjectRepo(target.id, repoFullName, branch)
+                repoPickerProject = null
+            },
+            onDismiss = { repoPickerProject = null },
+        )
+    }
 }
 
 @Composable
@@ -324,6 +353,7 @@ private fun ProjectCard(
     onOpen: () -> Unit,
     onCoach: () -> Unit,
     onPush: () -> Unit,
+    onChangeRepo: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -429,6 +459,10 @@ private fun ProjectCard(
                             onClick = { showMenu = false; onPush() },
                         )
                         DropdownMenuItem(
+                            text = { Text("Change GitHub Repo") },
+                            onClick = { showMenu = false; onChangeRepo() },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
                             onClick = { showMenu = false; onDelete() },
                         )
@@ -528,6 +562,7 @@ private fun ProjectDetailView(
     onSendFileToBuild: (String, String) -> Unit,
     onOpenInBuildCoach: () -> Unit,
     onPushToGitHub: () -> Unit,
+    onChangeGitHubRepo: () -> Unit,
     onCopyFeedback: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -554,7 +589,12 @@ private fun ProjectDetailView(
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back to projects")
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onChangeGitHubRepo() }
+                                .testTag("project_change_github_repo_button"),
+                        ) {
                             Text(
                                 text = project.name,
                                 style = MaterialTheme.typography.titleLarge,
@@ -563,9 +603,14 @@ private fun ProjectDetailView(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = project.githubRepoFullName?.let { "Linked: $it" } ?: project.stackEnum().label,
+                                text = project.githubRepoFullName
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { "Linked: $it · Tap to change" }
+                                    ?: "No GitHub repo · Tap to link",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (project.githubRepoFullName != null) EmeraldSync else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (!project.githubRepoFullName.isNullOrBlank()) EmeraldSync else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         TextButton(
@@ -935,6 +980,110 @@ private fun FileEditorDialog(
             Button(
                 onClick = { onSave(path.trim(), language.trim(), content) },
                 enabled = path.isNotBlank(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SelectProjectGitHubRepoDialog(
+    project: StudioProject,
+    connectedRepos: List<GitHubRepo>,
+    onSave: (repoFullName: String, branch: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var repoInput by remember(project.id) { mutableStateOf(project.githubRepoFullName.orEmpty()) }
+    var branchInput by remember(project.id) {
+        mutableStateOf(project.githubBranch?.takeIf { it.isNotBlank() } ?: "main")
+    }
+    var search by remember { mutableStateOf("") }
+    val filtered = remember(connectedRepos, search) {
+        val q = search.trim()
+        if (q.isEmpty()) connectedRepos
+        else connectedRepos.filter {
+            it.fullName.contains(q, ignoreCase = true) || it.name.contains(q, ignoreCase = true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("GitHub Repo for ${project.name}") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = "Choose a repository from your connected GitHub account or enter owner/repo manually.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = repoInput,
+                    onValueChange = { repoInput = it },
+                    label = { Text("Repository (owner/repo)") },
+                    placeholder = { Text("username/my-other-app") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("project_repo_input"),
+                )
+                OutlinedTextField(
+                    value = branchInput,
+                    onValueChange = { branchInput = it },
+                    label = { Text("Branch") },
+                    placeholder = { Text("main") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("project_branch_input"),
+                )
+                if (connectedRepos.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text("Search ${connectedRepos.size} repos…") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        filtered.forEach { repo ->
+                            FilterChip(
+                                selected = repoInput.trim().equals(repo.fullName, ignoreCase = true),
+                                onClick = {
+                                    repoInput = repo.fullName
+                                    branchInput = repo.defaultBranch.ifBlank { "main" }
+                                },
+                                label = { Text(repo.name, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+                if (!project.githubRepoFullName.isNullOrBlank()) {
+                    TextButton(
+                        onClick = { onSave("", "") },
+                        modifier = Modifier.testTag("project_unlink_repo_button"),
+                    ) {
+                        Text("Unlink current repo", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(repoInput.trim(), branchInput.trim().ifBlank { "main" }) },
+                enabled = repoInput.trim().isEmpty() || repoInput.trim().contains("/"),
+                modifier = Modifier.testTag("project_save_repo_button"),
             ) {
                 Text("Save")
             }

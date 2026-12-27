@@ -93,6 +93,7 @@ fun GitHubPushPanel(
     onSelectBranch: (String) -> Unit,
     onCommitAndPush: (projectId: String, files: List<ProjectFile>, commitMessage: String) -> Unit,
     onCommitLargeFile: (path: String, bytes: ByteArray, commitMessage: String, onDone: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onLinkRepoToProject: (projectId: String, repoFullName: String, branch: String) -> Unit = { _, _, _ -> },
     onOpenGitHubUpdates: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -344,6 +345,40 @@ fun GitHubPushPanel(
                             onClick = { onSelectBranch(branch) },
                             label = { Text("⎇ $branch") },
                         )
+                    }
+                }
+                val selRepo = state.selectedRepo
+                val selBranch = state.selectedBranch.ifBlank { selRepo?.defaultBranch ?: "main" }
+                if (activeProject != null && selRepo != null) {
+                    val isLinked = activeProject.githubRepoFullName.equals(selRepo.fullName, ignoreCase = true)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isLinked) {
+                                "Default for ${activeProject.name}: ${selRepo.fullName}"
+                            } else {
+                                "Selected: ${selRepo.fullName}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isLinked) EmeraldSync else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!isLinked) {
+                            TextButton(
+                                onClick = {
+                                    onLinkRepoToProject(activeProject.id, selRepo.fullName, selBranch)
+                                },
+                                modifier = Modifier.testTag("push_link_repo_to_project_button"),
+                            ) {
+                                Text("Set for app")
+                            }
+                        }
                     }
                 }
             }

@@ -1953,6 +1953,30 @@ class StudioViewModel(
         }
     }
 
+    fun updateProjectGitHubRepo(
+        projectId: String,
+        repoFullName: String,
+        branch: String,
+    ) {
+        val cleanRepo = repoFullName.trim()
+        val cleanBranch = branch.trim().ifBlank { if (cleanRepo.isNotBlank()) "main" else "" }
+        viewModelScope.launch {
+            repository.updateProjectGitHubLink(
+                projectId = projectId,
+                repoFullName = cleanRepo,
+                branch = cleanBranch,
+                lastCommitSha = null,
+            ).onSuccess {
+                showMessage(
+                    if (cleanRepo.isBlank()) "Unlinked GitHub repository from app"
+                    else "Linked app to $cleanRepo@$cleanBranch"
+                )
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Couldn't update GitHub repository")
+            }
+        }
+    }
+
     fun saveFile(
         projectId: String,
         existingFileId: String? = null,
