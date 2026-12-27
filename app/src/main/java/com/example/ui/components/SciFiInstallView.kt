@@ -103,33 +103,16 @@ fun SciFiInstallDeck(
     onCancelDownload: () -> Unit,
     onInstall: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onNextTheme: (() -> Unit)? = null,
 ) {
-    val primary = blueprint.primaryColor
-    val secondary = blueprint.secondaryColor
-    val tertiary = blueprint.tertiaryColor
-    val bgTop = blueprint.backdropTopColor
-    val bgBottom = blueprint.backdropBottomColor
+    val palette = paletteForTheme(blueprint.theme)
+    val primary = palette.primary
+    val secondary = palette.secondary
+    val tertiary = palette.tertiary
+    val glassBg = Color(0xFF090F1D).copy(alpha = if (palette.isLightSky) 0.72f else 0.56f)
 
     val basePeriod = (3600f / blueprint.speedMultiplier).toInt().coerceIn(1800, 6200)
     val infinite = rememberInfiniteTransition(label = "scifi_bp_${blueprint.seedId}")
-    val sweepState = infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = basePeriod, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "bp_sweep",
-    )
-    val fastSweepState = infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = (basePeriod * 0.52f).toInt().coerceAtLeast(950), easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "bp_fast",
-    )
     val pulseState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -138,15 +121,6 @@ fun SciFiInstallDeck(
             repeatMode = RepeatMode.Reverse,
         ),
         label = "bp_pulse",
-    )
-    val phaseState = infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = basePeriod, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "bp_phase",
     )
 
     val statusColor = when (status) {
@@ -166,8 +140,8 @@ fun SciFiInstallDeck(
 
     Surface(
         shape = RoundedCornerShape(26.dp),
-        color = bgTop,
-        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.6f)),
+        color = glassBg,
+        border = BorderStroke(1.3.dp, statusColor.copy(alpha = 0.68f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("scifi_install_deck"),
@@ -175,28 +149,17 @@ fun SciFiInstallDeck(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(colors = listOf(bgTop, bgBottom))),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            primary.copy(alpha = 0.14f),
+                            Color.Transparent,
+                            secondary.copy(alpha = 0.10f),
+                        )
+                    )
+                ),
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
-                drawThematicBackground(
-                    theme = blueprint.theme,
-                    primary = primary,
-                    secondary = secondary,
-                    tertiary = tertiary,
-                    phase = phaseState.value,
-                    pulse = pulseState.value,
-                    sweep = sweepState.value,
-                )
-                drawProceduralField(
-                    layer = blueprint.fieldLayer,
-                    primary = primary,
-                    secondary = secondary,
-                    tertiary = tertiary,
-                    particleCount = blueprint.particleCount,
-                    phase = phaseState.value,
-                    pulse = pulseState.value,
-                    sweep = sweepState.value,
-                )
                 drawHudFrameOverlay(
                     style = blueprint.hudFrame,
                     color = primary.copy(alpha = 0.72f),
@@ -208,17 +171,17 @@ fun SciFiInstallDeck(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
-                // Top HUD Strip: Generation Code + Status Pill + Generate New AI Look button
+                // Top HUD Strip: Scene Code + Status Pill + Next Scene + AI Generate
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = primary.copy(alpha = 0.14f),
-                        border = BorderStroke(0.8.dp, primary.copy(alpha = 0.45f)),
+                        color = primary.copy(alpha = 0.18f),
+                        border = BorderStroke(0.8.dp, primary.copy(alpha = 0.55f)),
                     ) {
                         Text(
                             text = blueprint.codeTag,
@@ -236,7 +199,7 @@ fun SciFiInstallDeck(
                     Spacer(Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = statusColor.copy(alpha = 0.16f),
+                        color = statusColor.copy(alpha = 0.22f),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -262,6 +225,19 @@ fun SciFiInstallDeck(
                         }
                     }
                     Spacer(Modifier.weight(1f))
+                    if (onNextTheme != null) {
+                        IconButton(
+                            onClick = onNextTheme,
+                            modifier = Modifier.testTag("scifi_next_scene_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Switch to next cinematic scene",
+                                tint = secondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onGenerateNewLook,
                         enabled = !isGeneratingVisual,
@@ -286,83 +262,32 @@ fun SciFiInstallDeck(
 
                 Spacer(Modifier.height(6.dp))
 
-                // Central Procedural Multi-Layer Core Orb
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(148.dp),
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawProceduralCore(
-                            emblem = blueprint.coreEmblem,
-                            ringCount = blueprint.ringCount,
-                            orbitCount = blueprint.orbitCount,
-                            primary = primary,
-                            secondary = secondary,
-                            tertiary = tertiary,
-                            sweep = sweepState.value,
-                            fastSweep = fastSweepState.value,
-                            pulse = pulseState.value,
-                            status = status,
-                        )
-                    }
-
-                    AnimatedContent(
-                        targetState = status::class,
-                        transitionSpec = {
-                            (scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn())
-                                .togetherWith(scaleOut() + fadeOut())
-                        },
-                        label = "bp_core_icon",
-                    ) { _ ->
-                        val icon = when (status) {
-                            is UpdaterStatus.UpToDate -> Icons.Outlined.CheckCircle
-                            is UpdaterStatus.UpdateAvailable -> Icons.Outlined.RocketLaunch
-                            is UpdaterStatus.Downloading -> Icons.Outlined.CloudDownload
-                            is UpdaterStatus.ReadyToInstall -> Icons.Outlined.InstallMobile
-                            is UpdaterStatus.Error -> Icons.Outlined.ErrorOutline
-                            else -> Icons.Outlined.SystemUpdate
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(68.dp)
-                                .graphicsLayer {
-                                    val s = if (status is UpdaterStatus.UpdateAvailable || status is UpdaterStatus.ReadyToInstall) {
-                                        0.94f + 0.1f * pulseState.value
-                                    } else {
-                                        1f
-                                    }
-                                    scaleX = s
-                                    scaleY = s
-                                }
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            statusColor.copy(alpha = 0.36f),
-                                            secondary.copy(alpha = 0.14f),
-                                        )
-                                    )
-                                ),
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp),
-                            )
-                        }
-                    }
+                // Unique full-width illustrated cinematic centerpiece for each of the 7 themes
+                AnimatedContent(
+                    targetState = blueprint.theme,
+                    transitionSpec = {
+                        (scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy), initialScale = 0.90f) + fadeIn(tween(260)))
+                            .togetherWith(scaleOut(targetScale = 0.94f) + fadeOut(tween(160)))
+                    },
+                    label = "cine_hero_stage_anim",
+                ) { activeTheme ->
+                    CinematicHeroStage(
+                        theme = activeTheme,
+                        progress = (status as? UpdaterStatus.Downloading)?.progress,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(172.dp),
+                    )
                 }
 
-                // Codename + AI tagline
+                // Codename + theme subtitle
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (isGeneratingVisual) "SYNTHESIZING NEW VISUAL…" else blueprint.codename,
-                    style = MaterialTheme.typography.labelMedium.copy(
+                    style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
+                        letterSpacing = 1.8.sp,
                     ),
                     color = primary,
                     textAlign = TextAlign.Center,
@@ -371,10 +296,10 @@ fun SciFiInstallDeck(
                     text = if (blueprint.generatedByAi) {
                         "AI GENERATED · ${blueprint.tagline}"
                     } else {
-                        blueprint.tagline
+                        "${palette.shortLabel.uppercase()} SCENE · ${blueprint.tagline}"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = Color.White.copy(alpha = 0.80f),
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

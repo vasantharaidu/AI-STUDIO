@@ -35,12 +35,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import com.example.BuildConfig
+import com.example.core.InstallTheme
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubReleaseAsset
 import com.example.ui.icons.outlined.Download
 import com.example.ui.icons.outlined.RocketLaunch
 import com.example.ui.theme.EmeraldSync
+import kotlin.math.abs
 
 /**
  * Extracts crisp human-readable change highlights from GitHub Release markdown notes.
@@ -79,7 +82,9 @@ fun UpdateAvailablePopupDialog(
     apkAsset: GitHubReleaseAsset?,
     onUpdateNow: () -> Unit,
     onLater: () -> Unit,
+    theme: InstallTheme = InstallTheme.entries[abs(release.id.toInt()) % InstallTheme.entries.size],
 ) {
+    val palette = paletteForTheme(theme)
     val highlights = remember(release.body) { extractReleaseHighlights(release.body) }
     val sizeLabel = remember(apkAsset?.size) {
         val bytes = apkAsset?.size ?: 0L
@@ -88,24 +93,49 @@ fun UpdateAvailablePopupDialog(
 
     AlertDialog(
         onDismissRequest = onLater,
-        icon = {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(EmeraldSync.copy(alpha = 0.16f)),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.RocketLaunch,
-                    contentDescription = null,
-                    tint = EmeraldSync,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-        },
         title = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(126.dp)
+                        .clip(RoundedCornerShape(18.dp)),
+                ) {
+                    Box {
+                        CinematicFullScreenBackdrop(
+                            theme = theme,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                        CinematicHeroStage(
+                            theme = theme,
+                            progress = null,
+                            modifier = Modifier
+                                .matchParentSize()
+                                .padding(vertical = 4.dp),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF060B17).copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp),
+                        ) {
+                            Text(
+                                text = palette.shortLabel.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "Update Available",
                     style = MaterialTheme.typography.headlineSmall,
@@ -113,7 +143,8 @@ fun UpdateAvailablePopupDialog(
                 Spacer(Modifier.height(4.dp))
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = palette.primary.copy(alpha = 0.16f),
+                    border = BorderStroke(0.8.dp, palette.primary.copy(alpha = 0.5f)),
                 ) {
                     Text(
                         text = buildString {
@@ -121,7 +152,7 @@ fun UpdateAvailablePopupDialog(
                             if (sizeLabel != null) append(" · $sizeLabel")
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }

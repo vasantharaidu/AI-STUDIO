@@ -37,10 +37,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.Icons
 import com.example.ui.icons.outlined.AutoAwesome
 import com.example.ui.icons.outlined.AutoMode
@@ -104,6 +106,7 @@ import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.UpdaterStatus
 import com.example.data.model.UpdaterUiState
+import com.example.core.InstallTheme
 import com.example.core.SciFiVisualGenerator
 import com.example.core.SciFiVisualStore
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -111,8 +114,10 @@ import com.example.ui.components.AvatarActionButton
 import com.example.ui.components.BeginnerFeedbackBanner
 import com.example.ui.components.BuildGameStatus
 import com.example.ui.components.BuildWaitMiniGameSheet
+import com.example.ui.components.CinematicFullScreenBackdrop
 import com.example.ui.components.GitHubFeedbackAction
 import com.example.ui.components.SciFiInstallDeck
+import com.example.ui.components.paletteForTheme
 import com.example.ui.theme.AmberThink
 import com.example.ui.theme.CyanSpark
 import com.example.ui.theme.EmeraldSync
@@ -153,10 +158,11 @@ fun UpdaterScreen(
     }
 
     var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) } // 0 = App Updates, 1 = GitHub Updates
-    var scifiBlueprint by remember(updateKey, creatorCredit) {
+    var activeTheme by remember { mutableStateOf(visualStore.nextRotatedTheme()) }
+    val activePalette = paletteForTheme(activeTheme)
+    var scifiBlueprint by remember(updateKey, creatorCredit, activeTheme) {
         mutableStateOf(
-            visualStore.getBlueprintForUpdate(updateKey)
-                ?: SciFiVisualGenerator.localSeedBlueprint(updateKey, creatorCredit)
+            SciFiVisualGenerator.blueprintForTheme(activeTheme, updateKey, creatorCredit)
         )
     }
     var isGeneratingVisual by remember { mutableStateOf(false) }
@@ -220,6 +226,8 @@ fun UpdaterScreen(
                 generationIndex = visualStore.getGenerationCount(),
             ).onSuccess { fresh ->
                 visualStore.saveBlueprint(fresh)
+                activeTheme = fresh.theme
+                visualStore.saveSelectedTheme(fresh.theme)
                 scifiBlueprint = fresh
                 isGeneratingVisual = false
             }.onFailure { err ->
@@ -229,10 +237,9 @@ fun UpdaterScreen(
         }
     }
 
-    // Load cached or instant local sci-fi blueprint immediately (no background network call competing with downloads)
-    LaunchedEffect(updateKey) {
-        val saved = visualStore.getBlueprintForUpdate(updateKey)
-        scifiBlueprint = saved ?: SciFiVisualGenerator.localSeedBlueprint(updateKey, creatorCredit)
+    // Keep blueprint synced with the active rotating cinematic theme on every open/switch
+    LaunchedEffect(activeTheme, updateKey) {
+        scifiBlueprint = SciFiVisualGenerator.blueprintForTheme(activeTheme, updateKey, creatorCredit)
     }
 
     var repoDraft by remember(state.repoFullName) { mutableStateOf(state.repoFullName) }
@@ -240,25 +247,53 @@ fun UpdaterScreen(
         connectedRepos.firstOrNull { it.fullName.equals(repoDraft.trim(), ignoreCase = true) }
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        // Header
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (subTab == 0) "App Updates" else "GitHub Updates",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
+    val frostedCardColor = Color(0xFF0A1120).copy(alpha = activePalette.cardAlpha)
+    val frostedBorder = activePalette.primary.copy(alpha = 0.34f)
+    val headerTextColor = Color.White
+    val headerSubColor = Color.White.copy(alpha = 0.80f)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Full-screen animated cinematic scene spanning edge-to-edge behind the entire page
+        CinematicFullScreenBackdrop(
+            theme = activeTheme,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // Subtle vertical scrim so typography stays crisp on both bright sunny sky and dark scenes
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF040914).copy(alpha = if (activePalette.isLightSky) 0.42f else 0.20f),
+                            Color(0xFF040914).copy(alpha = if (activePalette.isLightSky) 0.28f else 0.14f),
+                            Color(0xFF040914).copy(alpha = if (activePalette.isLightSky) 0.48f else 0.34f),
+                        )
                     )
+                ),
+        )
+
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent),
+        ) {
+            // Header
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (subTab == 0) "App Updates" else "GitHub Updates",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = headerTextColor,
+                            fontWeight = FontWeight.Bold,
+                        )
                     Text(
                         text = if (subTab == 0) {
                             "Installed APK version, downloads & release notes"
@@ -266,7 +301,7 @@ fun UpdaterScreen(
                             "Repo sync, CI workflows, auto-push & build runs"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = headerSubColor,
                     )
                 }
                 if (gameBuildStatus.isRunning) {
@@ -274,18 +309,18 @@ fun UpdaterScreen(
                         onClick = { showMiniGame = true },
                         modifier = Modifier.testTag("updater_play_game_button"),
                     ) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = activePalette.primary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(2.dp))
-                        Text("Play")
+                        Text("Play", color = Color.White)
                     }
                 }
                 TextButton(
                     onClick = { viewModel.openAiUpdateWindow(forceRegenerate = true) },
                     modifier = Modifier.testTag("open_ai_update_window_button"),
                 ) {
-                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = activePalette.primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("AI View")
+                    Text("AI View", color = Color.White)
                 }
                 AvatarActionButton(
                     photoUrl = userPhotoUrl,
@@ -315,6 +350,56 @@ fun UpdaterScreen(
                     modifier = Modifier.testTag("updates_tab_github"),
                 ) {
                     Text("GitHub Updates", maxLines = 1)
+                }
+            }
+        }
+
+        // Visible 7-Scene Cinematic Theme Gallery Bar (auto-rotates every open, tap to preview any scene)
+        item {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cinematic_theme_bar"),
+            ) {
+                items(InstallTheme.entries, key = { it.name }) { themeItem ->
+                    val tp = paletteForTheme(themeItem)
+                    val selected = themeItem == activeTheme
+                    Surface(
+                        onClick = {
+                            activeTheme = themeItem
+                            visualStore.saveSelectedTheme(themeItem)
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) tp.primary.copy(alpha = 0.28f) else Color(0xFF090F1D).copy(alpha = 0.62f),
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 0.9.dp,
+                            color = if (selected) tp.primary else Color.White.copy(alpha = 0.28f),
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("theme_chip_${themeItem.name.lowercase()}"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) tp.primary else tp.secondary),
+                            )
+                            Text(
+                                text = tp.shortLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -352,6 +437,11 @@ fun UpdaterScreen(
                     status = state.status,
                     lastCheckedMs = state.lastCheckedMs,
                     onGenerateNewLook = { synthesizeFreshVisual(forceNew = true) },
+                    onNextTheme = {
+                        val next = InstallTheme.entries[(activeTheme.ordinal + 1) % InstallTheme.entries.size]
+                        activeTheme = next
+                        visualStore.saveSelectedTheme(next)
+                    },
                     onCheckNow = { viewModel.saveAndCheckRepo(repoDraft) },
                     onDownload = { release -> viewModel.downloadAndPrepareUpdate(context, release) },
                     onCancelDownload = viewModel::cancelDownload,
@@ -384,8 +474,8 @@ fun UpdaterScreen(
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = frostedCardColor,
+                    border = BorderStroke(1.dp, frostedBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -396,11 +486,11 @@ fun UpdaterScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(Icons.Outlined.AutoMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.AutoMode, contentDescription = null, tint = activePalette.primary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Auto-check on launch", style = MaterialTheme.typography.titleSmall)
-                                Text("Look for new app versions when Studio opens", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Auto-check on launch", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                Text("Look for new app versions when Studio opens", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
                             }
                             Switch(
                                 checked = state.autoCheckEnabled,
@@ -427,16 +517,17 @@ fun UpdaterScreen(
                             OutlinedButton(
                                 onClick = { viewModel.openAiUpdateWindow(forceRegenerate = true) },
                                 shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, activePalette.primary.copy(alpha = 0.65f)),
                                 modifier = Modifier.testTag("ai_update_studio_button"),
                             ) {
-                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = activePalette.primary, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("AI Window")
+                                Text("AI Window", color = Color.White)
                             }
                         }
                         if (repoDraft.isBlank()) {
                             TextButton(onClick = { subTab = 1 }) {
-                                Text("No release repo selected yet → Open GitHub Updates")
+                                Text("No release repo selected yet → Open GitHub Updates", color = activePalette.secondary)
                             }
                         }
                     }
@@ -447,7 +538,8 @@ fun UpdaterScreen(
                 Text(
                     text = if (state.releases.isEmpty()) "Release Changelog" else "App Release History (${state.releases.size})",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
 
@@ -455,8 +547,8 @@ fun UpdaterScreen(
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = frostedCardColor,
+                        border = BorderStroke(1.dp, frostedBorder),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -466,22 +558,22 @@ fun UpdaterScreen(
                             Text(
                                 text = "How App Updates work",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = activePalette.primary,
                             )
                             Text(
                                 text = "1. Open the GitHub Updates tab above and choose the repository that builds your APK.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Color.White.copy(alpha = 0.80f),
                             )
                             Text(
                                 text = "2. Whenever a new APK release is published, it shows up right here with release notes.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Color.White.copy(alpha = 0.80f),
                             )
                             Text(
                                 text = "3. Tap Download & Update to install directly on your phone.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = Color.White.copy(alpha = 0.80f),
                             )
                         }
                     }
@@ -773,6 +865,7 @@ fun UpdaterScreen(
             }
         }
     }
+    }
 
     if (state.showAiUpdateWindow) {
         AiUpdateExperienceDialog(
@@ -784,6 +877,7 @@ fun UpdaterScreen(
             },
             onInstall = { path -> viewModel.installDownloadedApk(context, path) },
             onDismiss = viewModel::closeAiUpdateWindow,
+            initialTheme = activeTheme,
         )
     }
 
@@ -1084,15 +1178,15 @@ private fun TelemetryTile(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = Color(0xFF0A1120).copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.36f)),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
-            Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-            Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1)
+            Text(sub, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1107,8 +1201,8 @@ private fun WorkflowRunCard(run: GitHubWorkflowRun) {
     }
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = Color(0xFF0A1120).copy(alpha = 0.68f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.32f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1121,14 +1215,14 @@ private fun WorkflowRunCard(run: GitHubWorkflowRun) {
                 Text(
                     text = run.headCommit?.message?.lineSequence()?.firstOrNull() ?: (run.name ?: "Workflow #${run.runNumber}"),
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "Run #${run.runNumber} · ${run.headBranch.orEmpty()} · ${run.headSha?.take(7).orEmpty()}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Color.White.copy(alpha = 0.72f),
                 )
             }
             Surface(shape = RoundedCornerShape(6.dp), color = tint.copy(alpha = 0.16f)) {
@@ -1154,11 +1248,11 @@ private fun ReleaseChangelogCard(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = Color(0xFF0A1120).copy(alpha = 0.70f),
         border = BorderStroke(
             1.dp,
-            if (isLatest) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-            else MaterialTheme.colorScheme.outlineVariant,
+            if (isLatest) MaterialTheme.colorScheme.primary.copy(alpha = 0.60f)
+            else Color.White.copy(alpha = 0.22f),
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1169,7 +1263,7 @@ private fun ReleaseChangelogCard(
                 Icon(
                     imageVector = Icons.Outlined.NewReleases,
                     contentDescription = null,
-                    tint = if (isLatest) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (isLatest) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -1181,7 +1275,7 @@ private fun ReleaseChangelogCard(
                         Text(
                             text = release.tagName,
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = Color.White,
                         )
                         if (isLatest) {
                             Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primaryContainer) {
@@ -1203,13 +1297,13 @@ private fun ReleaseChangelogCard(
                             }
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color.White.copy(alpha = 0.72f),
                     )
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = if (expanded) "Collapse changelog" else "Expand changelog",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = Color.White.copy(alpha = 0.75f),
                 )
             }
 

@@ -73,13 +73,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.example.core.InstallTheme
 import com.example.data.model.AiUpdateExperience
 import com.example.data.model.AiUpdateGenState
 import com.example.data.model.GitHubRepo
 import com.example.data.model.UpdateVisualStyle
 import com.example.data.model.UpdaterStatus
 import com.example.data.model.UpdaterUiState
+import com.example.ui.components.CinematicFullScreenBackdrop
+import com.example.ui.components.CinematicHeroStage
 import com.example.ui.components.OrbitPulseBadge
+import com.example.ui.components.paletteForTheme
 import com.example.ui.theme.CyanSpark
 import com.example.ui.theme.EmeraldSync
 import com.example.ui.theme.IndigoPrism
@@ -97,16 +103,22 @@ fun AiUpdateExperienceDialog(
     onPushAutoUpdate: (GitHubRepo, AiUpdateExperience?) -> Unit,
     onInstall: (String) -> Unit,
     onDismiss: () -> Unit,
+    initialTheme: InstallTheme? = null,
 ) {
     val experience = (state.aiUpdateState as? AiUpdateGenState.Ready)?.experience
-    val primaryAccent = remember(experience?.accentHex) {
-        parseSafeColor(experience?.accentHex, CyanSpark)
+    var activeTheme by remember(initialTheme) {
+        mutableStateOf(
+            initialTheme ?: InstallTheme.entries[((experience?.seedId?.hashCode() ?: 0) and 0x7FFFFFFF) % InstallTheme.entries.size]
+        )
     }
-    val secondaryAccent = remember(experience?.secondaryHex) {
-        parseSafeColor(experience?.secondaryHex, IndigoPrism)
+    val palette = paletteForTheme(activeTheme)
+    val primaryAccent = palette.primary
+    val secondaryAccent = palette.secondary
+
+    fun spinNextSceneAndRegenerate() {
+        activeTheme = InstallTheme.entries[(activeTheme.ordinal + 1) % InstallTheme.entries.size]
+        onRegenerate()
     }
-    val visualStyle = experience?.visualStyle ?: UpdateVisualStyle.ORBITAL
-    val seedValue = remember(experience?.seedId) { experience?.seedId?.hashCode() ?: 42 }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -119,27 +131,24 @@ fun AiUpdateExperienceDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(palette.topColor),
         ) {
-            // Unique AI-directed procedural animated backdrop
-            ProceduralUpdateCanvas(
-                style = visualStyle,
-                primary = primaryAccent,
-                secondary = secondaryAccent,
-                seed = seedValue,
+            // Full-screen animated cinematic scene spanning edge-to-edge behind the modal
+            CinematicFullScreenBackdrop(
+                theme = activeTheme,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // Contrast scrim for crisp readability over motion art
+            // Softened contrast scrim so full-screen motion art shines vibrantly
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.50f),
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.90f),
+                                Color(0xFF040914).copy(alpha = if (palette.isLightSky) 0.34f else 0.18f),
+                                Color(0xFF040914).copy(alpha = if (palette.isLightSky) 0.44f else 0.34f),
+                                Color(0xFF040914).copy(alpha = 0.72f),
                             )
                         )
                     ),
@@ -161,20 +170,20 @@ fun AiUpdateExperienceDialog(
                             state.isAutoUpdateDispatching -> "PUSHING AUTO-UPDATE"
                             state.status is UpdaterStatus.Downloading -> "UPDATING LIVE"
                             state.status is UpdaterStatus.ReadyToInstall -> "READY TO INSTALL"
-                            else -> "AI UPDATE STUDIO"
+                            else -> palette.shortLabel.uppercase() + " SCENE"
                         },
                         accent = primaryAccent,
                     )
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = onRegenerate,
+                        onClick = { spinNextSceneAndRegenerate() },
                         enabled = state.aiUpdateState !is AiUpdateGenState.Generating,
                         modifier = Modifier.testTag("regenerate_ai_update_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Generate new unique update theme",
-                            tint = MaterialTheme.colorScheme.onBackground,
+                            contentDescription = "Switch to next cinematic scene",
+                            tint = Color.White,
                         )
                     }
                     IconButton(
@@ -184,19 +193,28 @@ fun AiUpdateExperienceDialog(
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "Close update window",
-                            tint = MaterialTheme.colorScheme.onBackground,
+                            tint = Color.White,
                         )
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
                 ) {
+                    // Unique animated centerpiece hero for the active cinematic scene
+                    CinematicHeroStage(
+                        theme = activeTheme,
+                        progress = (state.status as? UpdaterStatus.Downloading)?.progress,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(156.dp),
+                    )
+
                     // Live download / CI status card
                     LiveUpdateProgressPanel(
                         status = state.status,
@@ -319,7 +337,7 @@ fun AiUpdateExperienceDialog(
                                             text = exp.codename,
                                             style = MaterialTheme.typography.displaySmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onBackground,
+                                            color = Color.White,
                                         )
                                         Text(
                                             text = exp.headline,
@@ -329,7 +347,7 @@ fun AiUpdateExperienceDialog(
                                         Text(
                                             text = exp.storySummary,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = Color.White.copy(alpha = 0.84f),
                                         )
                                     }
 
@@ -476,20 +494,21 @@ fun AiUpdateExperienceDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         OutlinedButton(
-                            onClick = onRegenerate,
+                            onClick = { spinNextSceneAndRegenerate() },
                             enabled = state.aiUpdateState !is AiUpdateGenState.Generating,
                             shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, primaryAccent.copy(alpha = 0.65f)),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = primaryAccent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Spin New Look")
+                            Text("Spin New Look", color = Color.White)
                         }
                         TextButton(
                             onClick = onDismiss,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("Done")
+                            Text("Done", color = Color.White)
                         }
                     }
                 }

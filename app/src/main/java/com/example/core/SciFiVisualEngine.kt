@@ -137,6 +137,22 @@ class SciFiVisualStore(context: Context) {
 
     fun getGenerationCount(): Int = prefs.getInt(KEY_GEN_COUNT, 0)
 
+    /**
+     * Advances through all 7 distinct cinematic themes on every visit so the update
+     * and installation screen always showcases a genuinely different scene & look.
+     */
+    fun nextRotatedTheme(): InstallTheme {
+        val nextIdx = (prefs.getInt(KEY_THEME_ROTATION_IDX, -1) + 1) % InstallTheme.entries.size
+        prefs.edit().putInt(KEY_THEME_ROTATION_IDX, nextIdx).apply()
+        return InstallTheme.entries[nextIdx]
+    }
+
+    fun getLastThemeIndex(): Int = prefs.getInt(KEY_THEME_ROTATION_IDX, 0).coerceIn(0, InstallTheme.entries.lastIndex)
+
+    fun saveSelectedTheme(theme: InstallTheme) {
+        prefs.edit().putInt(KEY_THEME_ROTATION_IDX, theme.ordinal).apply()
+    }
+
     private fun blueprintKey(updateKey: String): String =
         "bp_" + updateKey.lowercase(Locale.US).replace(Regex("[^a-z0-9._-]"), "_")
 
@@ -196,6 +212,7 @@ class SciFiVisualStore(context: Context) {
         private const val PREFS_NAME = "studio_scifi_visual_blueprints"
         private const val KEY_SEEN_CODENAMES = "seen_codenames_v1"
         private const val KEY_GEN_COUNT = "generation_count_v1"
+        private const val KEY_THEME_ROTATION_IDX = "theme_rotation_idx_v1"
         private const val MAX_SEEN = 30
     }
 }
@@ -353,4 +370,51 @@ object SciFiVisualGenerator {
             generatedByAi = false,
         )
     }
+
+    fun blueprintForTheme(
+        theme: InstallTheme,
+        updateKey: String,
+        creatorName: String,
+    ): SciFiVisualBlueprint {
+        val (primary, secondary, tertiary, top, bottom, tagline) = when (theme) {
+            InstallTheme.ROCKET_MISSION -> ThemeMeta("#FF7A18", "#38BDF8", "#FFE58F", "#030714", "#1F1B33", "Multi-stage orbital ascent with glowing thruster plumes")
+            InstallTheme.BATTLEFIELD -> ThemeMeta("#F59E0B", "#4ADE80", "#EF4444", "#0E140F", "#281A10", "Tactical ridge scan with searchlights, choppers & armor")
+            InstallTheme.SPACE_PETROL -> ThemeMeta("#06B6D4", "#34D399", "#E2E8F0", "#04081A", "#062933", "Zero-G astronaut refueling an orbital fuel tank")
+            InstallTheme.KITE_FLYING -> ThemeMeta("#FB7185", "#FACC15", "#22C55E", "#0284C7", "#FDBA74", "Sunny sky meadow with kids flying colorful kites")
+            InstallTheme.MOTO_RACING -> ThemeMeta("#EC4899", "#22D3EE", "#FBBF24", "#0C051C", "#250B38", "Synthwave highway sprint with leaning superbike")
+            InstallTheme.CAR_MANUFACTURING -> ThemeMeta("#FACC15", "#38BDF8", "#FB923C", "#0B1117", "#1E1914", "Automated robotic arms welding a chassis on track")
+            InstallTheme.JARVIS_CORE -> ThemeMeta("#00F0FF", "#38BDF8", "#F59E0B", "#020812", "#061A2E", "Holographic command deck with triangular arc reactor")
+        }
+        return SciFiVisualBlueprint(
+            seedId = "${theme.ordinal + 1}X${updateKey.hashCode().let { abs(it) % 900 + 100 }}",
+            updateKey = updateKey,
+            codename = theme.title.uppercase(Locale.US),
+            tagline = tagline,
+            codeTag = "SCENE ${theme.ordinal + 1}/${InstallTheme.entries.size} · ${updateKey.take(8).uppercase(Locale.US)}",
+            primaryHex = primary,
+            secondaryHex = secondary,
+            tertiaryHex = tertiary,
+            backdropTopHex = top,
+            backdropBottomHex = bottom,
+            theme = theme,
+            fieldLayer = SciFiFieldLayer.entries[theme.ordinal % SciFiFieldLayer.entries.size],
+            coreEmblem = SciFiCoreEmblem.entries[theme.ordinal % SciFiCoreEmblem.entries.size],
+            hudFrame = SciFiHudFrame.entries[theme.ordinal % SciFiHudFrame.entries.size],
+            ringCount = 3,
+            particleCount = 24,
+            orbitCount = 3,
+            speedMultiplier = 1.0f,
+            creatorName = creatorName,
+            generatedByAi = false,
+        )
+    }
+
+    private data class ThemeMeta(
+        val primary: String,
+        val secondary: String,
+        val tertiary: String,
+        val top: String,
+        val bottom: String,
+        val tagline: String,
+    )
 }
