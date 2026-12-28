@@ -109,6 +109,7 @@ fun GitHubScreen(
     onPushWorkflow: (repo: GitHubRepo, branch: String) -> Unit = { _, _ -> },
     onOpenGitHubUpdates: () -> Unit = {},
     onLinkRepoToProject: (projectId: String, repoFullName: String, branch: String) -> Unit = { _, _, _ -> },
+    onSwitchAllRepos: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -307,6 +308,7 @@ fun GitHubScreen(
                     linkedRepoNames = projects.mapNotNull { it.githubRepoFullName?.lowercase() }.toSet(),
                     onQueryChange = gitHubViewModel::updateRepoQuery,
                     onNewRepo = { showCreateRepoDialog = true },
+                    onSwitchAll = onSwitchAllRepos,
                     onOpenRepo = { repo ->
                         gitHubViewModel.selectRepository(repo)
                         inspectingRepo = true
@@ -546,6 +548,7 @@ private fun ReposListView(
     linkedRepoNames: Set<String>,
     onQueryChange: (String) -> Unit,
     onNewRepo: () -> Unit,
+    onSwitchAll: () -> Unit,
     onOpenRepo: (GitHubRepo) -> Unit,
     onSyncRepo: (GitHubRepo) -> Unit,
     onPushToRepo: (GitHubRepo) -> Unit,
@@ -598,6 +601,27 @@ private fun ReposListView(
                         Text("New")
                     }
                 }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+        ) {
+            OutlinedButton(
+                onClick = onSwitchAll,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("github_switch_all_repos_button"),
+            ) {
+                Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Switch All Apps to New Owner / Repo")
             }
         }
 

@@ -1977,6 +1977,37 @@ class StudioViewModel(
         }
     }
 
+    fun switchAllProjectsGitHubRepos(
+        targets: List<Pair<String, Pair<String, String>>>,
+        onComplete: (updated: Int, failed: Int) -> Unit = { _, _ -> },
+    ) {
+        if (targets.isEmpty()) {
+            onComplete(0, 0)
+            return
+        }
+        viewModelScope.launch {
+            var updated = 0
+            var failed = 0
+            for ((projectId, repoAndBranch) in targets) {
+                val (repoFullName, branch) = repoAndBranch
+                val cleanRepo = repoFullName.trim()
+                val cleanBranch = branch.trim().ifBlank { if (cleanRepo.isNotBlank()) "main" else "" }
+                val res = repository.updateProjectGitHubLink(
+                    projectId = projectId,
+                    repoFullName = cleanRepo,
+                    branch = cleanBranch,
+                    lastCommitSha = null,
+                )
+                if (res.isSuccess) updated++ else failed++
+            }
+            showMessage(
+                if (failed == 0) "Switched $updated app(s) to new GitHub repo(s)"
+                else "Switched $updated app(s); $failed failed"
+            )
+            onComplete(updated, failed)
+        }
+    }
+
     fun saveFile(
         projectId: String,
         existingFileId: String? = null,

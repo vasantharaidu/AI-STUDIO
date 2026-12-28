@@ -105,6 +105,7 @@ fun ProjectsScreen(
     onOpenGitHubRepos: () -> Unit = {},
     connectedRepos: List<GitHubRepo> = emptyList(),
     onUpdateProjectRepo: (projectId: String, repoFullName: String, branch: String) -> Unit = { _, _, _ -> },
+    onOpenSwitchAllRepos: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenDrawer: () -> Unit = {},
     onOpenGallery: () -> Unit = {},
@@ -175,6 +176,14 @@ fun ProjectsScreen(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                if (projects.isNotEmpty()) {
+                    TextButton(
+                        onClick = onOpenSwitchAllRepos,
+                        modifier = Modifier.testTag("projects_switch_all_repos_button"),
+                    ) {
+                        Text("Switch All")
+                    }
+                }
                 TextButton(
                     onClick = onOpenGitHubRepos,
                     modifier = Modifier.testTag("projects_sync_github_button"),

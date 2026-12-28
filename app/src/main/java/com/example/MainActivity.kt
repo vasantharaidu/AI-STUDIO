@@ -104,6 +104,7 @@ import com.example.ui.components.BuildGameStatus
 import com.example.ui.components.BuildWaitMiniGameSheet
 import com.example.ui.components.ChangelogStore
 import com.example.ui.components.ShareAppSheet
+import com.example.ui.components.SwitchAllReposSheet
 import com.example.ui.components.UpdateAvailablePopupDialog
 import com.example.ui.components.WhatsNewChangelogSheet
 import com.example.ui.viewmodel.UpdaterViewModel
@@ -377,6 +378,7 @@ private fun StudioShell(
     var showSettings by remember { mutableStateOf(false) }
     var showArcadeDialog by remember { mutableStateOf(false) }
     var showShareAppSheet by remember { mutableStateOf(false) }
+    var showSwitchAllReposSheet by remember { mutableStateOf(false) }
     val hasCrashReport = remember(context, showSettings) {
         CrashGuard.getLatestCrash(context) != null
     }
@@ -461,7 +463,7 @@ private fun StudioShell(
     }
 
     // Keep app running smoothly in the background when pressing Back on the home screen
-    BackHandler(enabled = activeTab == StudioTab.BUILD && workspacePane == 0 && !showSettings && !drawerState.isOpen && !showArcadeDialog && !showShareAppSheet && !showWhatsNewAfterInstall) {
+    BackHandler(enabled = activeTab == StudioTab.BUILD && workspacePane == 0 && !showSettings && !drawerState.isOpen && !showArcadeDialog && !showShareAppSheet && !showSwitchAllReposSheet && !showWhatsNewAfterInstall) {
         onMoveToBackground()
     }
 
@@ -786,6 +788,7 @@ private fun StudioShell(
                             },
                             connectedRepos = gitHubState.repos,
                             onUpdateProjectRepo = studioViewModel::updateProjectGitHubRepo,
+                            onOpenSwitchAllRepos = { showSwitchAllReposSheet = true },
                             onOpenSettings = { showSettings = true },
                             onOpenDrawer = openDrawer,
                             onOpenGallery = {
@@ -865,6 +868,7 @@ private fun StudioShell(
                                 activeTab = StudioTab.UPDATES
                             },
                             onLinkRepoToProject = studioViewModel::updateProjectGitHubRepo,
+                            onSwitchAllRepos = { showSwitchAllReposSheet = true },
                             onOpenDrawer = openDrawer,
                         )
                         StudioTab.UPDATES -> UpdaterScreen(
@@ -929,6 +933,9 @@ private fun StudioShell(
                 showSettings = false
                 updatesInitialSubTab = 0
                 activeTab = StudioTab.UPDATES
+            },
+            onOpenSwitchAllRepos = {
+                showSwitchAllReposSheet = true
             },
             onCopyFeedback = { msg ->
                 studioViewModel.showMessage(msg)
@@ -1004,7 +1011,7 @@ private fun StudioShell(
         )
     }
 
-    if (showWhatsNewAfterInstall && availableUpdate == null && !showSettings && !showShareAppSheet) {
+    if (showWhatsNewAfterInstall && availableUpdate == null && !showSettings && !showShareAppSheet && !showSwitchAllReposSheet) {
         WhatsNewChangelogSheet(
             onDismiss = {
                 showWhatsNewAfterInstall = false
@@ -1017,6 +1024,31 @@ private fun StudioShell(
         ShareAppSheet(
             repoFullName = updaterState.repoFullName,
             onDismiss = { showShareAppSheet = false },
+        )
+    }
+
+    if (showSwitchAllReposSheet) {
+        SwitchAllReposSheet(
+            projects = projects,
+            connectedRepos = gitHubState.repos,
+            connectedLogin = gitHubState.user?.login,
+            currentUpdateRepo = updaterState.repoFullName,
+            onApplyUpdates = { targets, newUpdateRepo ->
+                if (targets.isNotEmpty()) {
+                    studioViewModel.switchAllProjectsGitHubRepos(
+                        targets = targets.map { it.projectId to (it.repoFullName to it.branch) },
+                    )
+                }
+                if (!newUpdateRepo.isNullOrBlank()) {
+                    updaterViewModel.saveAndCheckRepo(newUpdateRepo)
+                }
+            },
+            onOpenReplaceToken = {
+                showSettings = false
+                gitHubInitialSubTab = 0
+                activeTab = StudioTab.GITHUB
+            },
+            onDismiss = { showSwitchAllReposSheet = false },
         )
     }
 }

@@ -140,6 +140,7 @@ fun ProfileScreen(
     onDisconnectGitHub: () -> Unit,
     onOpenGitHubTab: (subTab: Int) -> Unit,
     onOpenUpdatesTab: () -> Unit,
+    onOpenSwitchAllRepos: () -> Unit = {},
     onCopyFeedback: (String) -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit,
@@ -678,6 +679,14 @@ fun ProfileScreen(
                                                     Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
                                                     Text("Secrets")
+                                                }
+                                                OutlinedButton(
+                                                    onClick = onOpenSwitchAllRepos,
+                                                    modifier = Modifier
+                                                        .height(48.dp)
+                                                        .testTag("profile_switch_all_repos_button"),
+                                                ) {
+                                                    Text("Switch All")
                                                 }
                                             }
 
